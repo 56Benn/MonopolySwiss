@@ -13,7 +13,7 @@ export type Effect =
   | { kind: "market"; changes: MarketEffect[] }
   | CashEffect
   | { kind: "move"; target: "start" | "zurich" | "next" | "back" | "jail" }
-  | { kind: "keep"; item: "lawyer" | "insurance" | "coupon" }
+  | { kind: "keep"; item: "lawyer" | "insurance" | "coupon" | "vip" }
   | { kind: "choice" };
 export type Card = {
   id: string;
@@ -93,6 +93,7 @@ chances.push(
   ["Betriebsausfallversicherung", { kind: "keep", item: "insurance" }],
   ["Übernahmegutschein", { kind: "keep", item: "coupon" }],
   ["Risikokapital-Wette", { kind: "choice" }],
+  ["VIP-Einladung ins Casino", { kind: "keep", item: "vip" }],
 );
 export const cards: Card[] = [
   ...events.map(

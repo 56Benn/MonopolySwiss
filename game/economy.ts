@@ -328,6 +328,15 @@ export function tradeNote(s: Game, trade: Trade, outcome: "offer" | "accepted" |
           : `Keine Antwort von ${to} · ${deal}`;
   say(s, { from: "system", name: "Handel", text, time: now, system: true });
 }
+/** Handelswert einer Seite: Geld + Firmenwert abzüglich Darlehen + 10M je Besitzkarte. */
+export const cardWorth = 10 * M;
+export const tradeValue = (s: Pick<Game, "assets">, bundle: Bundle) =>
+  bundle.cash + sum(bundle.assets.map((id) => s.assets[id].value - s.assets[id].loan)) + bundle.cards.length * cardWorth;
+/** Abweichung zwischen beiden Seiten in Prozent des grösseren Werts. */
+export function tradeGap(s: Pick<Game, "assets">, give: Bundle, want: Bundle) {
+  const a = tradeValue(s, give), b = tradeValue(s, want), high = Math.max(a, b);
+  return high ? (Math.abs(a - b) / high) * 100 : 0;
+}
 export function offer(
   s: Game,
   p: Player,
@@ -349,6 +358,8 @@ export function offer(
     )
   )
     throw Error("Leeres Angebot");
+  if (s.settings.fair && tradeGap(s, cmd.give, cmd.want) > s.settings.fair)
+    throw Error(`Kein fairer Handel: Beide Seiten dürfen höchstens ${s.settings.fair} % auseinanderliegen`);
   const key = `${p.id}:${other.id}`;
   if ((s.counts[key] ?? 0) >= 2)
     throw Error("Angebotslimit dieser Spielrunde erreicht");

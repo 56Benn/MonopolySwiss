@@ -27,7 +27,7 @@ import { Avatar, type Sender } from "./panels";
 import { companyLogo } from "./companyLogos";
 import { chatThread } from "./notifications";
 import { messageText } from "./chatText";
-import { refundShare } from "../game/economy";
+import { refundShare, tradeGap, tradeValue } from "../game/economy";
 import { emptyBundle, emptyDraft, type TradeDraft } from "./handsetTypes";
 
 const holdings = (v: View, owner: string) =>
@@ -36,7 +36,7 @@ const holdings = (v: View, owner: string) =>
     return { name, index, total: all.length, tiles: all.filter((tile) => v.assets[tile.id].owner === owner) };
   }).filter((group) => group.tiles.length);
 export function cardHelp(id: string) {
-  return id === "C21" ? `Übernimmt bei einer Schadenskarte bis zu ${money(insuranceCap)}.` : id === "C22" ? `Beim nächsten Kauf einlösbar: 15 % Rabatt, höchstens ${money(couponCap)}.` : "Statt der Kaution einsetzen, um das Gefängnis sofort zu verlassen.";
+  return id === "C21" ? `Übernimmt bei einer Schadenskarte bis zu ${money(insuranceCap)}.` : id === "C22" ? `Beim nächsten Kauf einlösbar: 15 % Rabatt, höchstens ${money(couponCap)}.` : id === "C24" ? "In der nächsten Casino-Runde setzt du so viel, wie du möchtest. Die Karte wird verbraucht, wenn du über das normale Limit setzt." : "Statt der Kaution einsetzen, um das Gefängnis sofort zu verlassen.";
 }
 /** Restlaufzeit eines Darlehens; `urgent` ab einer Runde vor Fälligkeit. */
 export function loanDue(v: Pick<View, "assets" | "round">, id: number) {
@@ -157,13 +157,15 @@ export function Trading({ v, send, draft, setDraft, pick }: { v: View; send: Sen
   }
   if (partner && draft.view === "compose") {
     const { give, want } = draft, total = give.cash + want.cash + give.assets.length + want.assets.length + give.cards.length + want.cards.length;
-    const invalid = !open || used(partner.id) >= 2 || !total || give.cash > v.own.cash || want.cash > (partner.cash ?? Infinity) || give.cash < 0 || want.cash < 0;
+    const fair = v.settings.fair ?? 0, gap = tradeGap(v, give, want), unfair = fair > 0 && gap > fair;
+    const invalid = !open || used(partner.id) >= 2 || !total || unfair || give.cash > v.own.cash || want.cash > (partner.cash ?? Infinity) || give.cash < 0 || want.cash < 0;
     return <section className="trade-composer">
       <button className="back-link" onClick={() => setDraft(emptyDraft())}><ArrowLeft size={16} />Alle Spieler</button>
       <header className="partner-head"><Avatar token={partner.token} photo={partner.photo} /><div><strong>Anfrage an {partner.name}</strong><small>Noch {2 - used(partner.id)} Anfragen in dieser Runde</small></div></header>
       {!open && <p className="turn-note">Handel ist vor dem Würfeln möglich.</p>}
       <BundleForm v={v} title="Du gibst" id={v.me} value={give} change={(bundle) => setDraft({ ...draft, give: bundle })} />
       <BundleForm v={v} title="Du erhältst" id={partner.id} value={want} change={(bundle) => setDraft({ ...draft, want: bundle })} />
+      {fair > 0 && total > 0 && <p className="fair-check" data-ok={!unfair}>Fairer Handel (±{fair} %): Du gibst {money(tradeValue(v, give))}, du erhältst {money(tradeValue(v, want))} · Abweichung {Math.round(gap)} %{unfair ? " – zu unausgeglichen" : " – passt"}</p>}
       <button className="primary wide send-offer" disabled={invalid} onClick={() => send({ type: "PROPOSE_TRADE", to: partner.id, give, want })}><Send size={16} />Anfrage senden</button>
     </section>;
   }

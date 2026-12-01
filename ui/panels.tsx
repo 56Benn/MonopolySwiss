@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import {
   defaults,
+  fairLevels,
   loanTerms,
   presets,
   type Settings,
@@ -322,7 +323,7 @@ export function Rules() {
         ],
         [
           "Würfeln & START",
-          "Handeln und ausbauen vor dem Wurf. Nach der Feldentscheidung endet der Zug automatisch. Der optionale Tempowürfel zeigt 1, 2, 3 Zusatzschritte, Bus (du wählst auf dem Brett: erster Würfel, zweiter Würfel oder Summe; nie direkt ins Gefängnis) oder Freifeld (zum nächsten freien Besitz). Nur die ersten zwei Würfel entscheiden über Pasch. Der dritte Pasch führt direkt in Haft. START überqueren: 80M, direkt auf START landen: 160M. Wer weniger als die Hälfte des durchschnittlichen Nettovermögens besitzt, erhält bei START zusätzlich 40M Aufbauhilfe. Leertaste oder Enter würfelt.",
+          "Handeln und ausbauen vor dem Wurf. Nach der Feldentscheidung endet der Zug automatisch. Der optionale Tempowürfel zeigt 1, 2, 3 Zusatzschritte, Bus (du wählst auf dem Brett: erster Würfel, zweiter Würfel oder Summe; nie direkt ins Gefängnis) oder Freifeld (zum nächsten freien Besitz). Nur die ersten zwei Würfel entscheiden über Pasch. Der dritte Pasch führt direkt in Haft. Optional: Bei einem Triple (alle drei Würfel zeigen 1, 2 oder 3) wählst du ein beliebiges Feld. START überqueren: 80M, direkt auf START landen: 160M. Wer weniger als die Hälfte des durchschnittlichen Nettovermögens besitzt, erhält bei START zusätzlich 40M Aufbauhilfe. Leertaste oder Enter würfelt.",
         ],
         [
           "Firmen & Miete",
@@ -330,7 +331,7 @@ export function Rules() {
         ],
         [
           "Ausbau & Darlehen",
-          "Eine Stufe kostet 40 % des aktuellen Werts, sofort per Ausbauknopf. Nach vier Geldstapeln folgt das Hotel. Stufen und Firmen verkaufen ist nur möglich, um eine offene Zahlung zu begleichen; eine Stufe bringt 60 % ihres ursprünglichen Preises. Beleihung: 50 % des Werts, Rückzahlung plus 10 % innerhalb der Darlehensfrist (Standard 5 Runden). Eine Runde vor Ablauf kommt eine Erinnerung; bei Fälligkeit wird die Rückzahlung zu Beginn deines Zugs zur Pflichtzahlung. Bankverkauf: 60 % des Werts abzüglich Darlehen.",
+          "Eine Stufe kostet 40 % des aktuellen Werts, sofort per Ausbauknopf. Nach vier Geldstapeln folgt das Hotel. Stufen und Firmen verkaufen ist nur möglich, um eine offene Zahlung zu begleichen; eine Stufe bringt 60 % ihres ursprünglichen Preises. Beleihung: 50 % des Werts, Rückzahlung plus 10 % innerhalb der Darlehensfrist (Standard 5 Runden). Eine Runde vor Ablauf kommt eine Erinnerung. In der Runde der Fälligkeit tilgst du selbst vor dem Würfeln (Darlehen plus 10 %); würfelst du ohne Tilgung oder reicht dein Geld nicht, geht die Firma ohne Zahlung an die Bank zurück. Bankverkauf: 60 % des Werts abzüglich Darlehen.",
         ],
         [
           "Flughäfen & VC",
@@ -350,11 +351,11 @@ export function Rules() {
         ],
         [
           "Handel & Schulden",
-          "Je Empfänger zwei Anfragen pro Spielrunde, nur vor dem Würfeln. Eine Anfrage wird sofort beantwortet; das Spiel wartet höchstens 30 Sekunden. Ausgebaute Branchen sind nicht handelbar. Anfragen, Annahmen und Ablehnungen erscheinen im Tischchat. Miete, Steuern, Bussen und Käufe bestätigst du im Handy innert 10 Sekunden per Wisch nach rechts; Ausbauten werden sofort gebucht. Fehlt Geld für eine Pflichtzahlung, läuft keine Frist: Du beleihst, verkaufst Stufen oder Firmen, und alle sehen live, was du verkaufst. Sobald das Geld reicht, startet die 10-Sekunden-Frist. „Bank finanzieren lassen“ erledigt das automatisch; reicht der Besitz nicht, folgt der Konkurs. „Bankrott melden“ lässt nur dich ausscheiden; für ein Unentschieden stimmen alle ab.",
+          "Je Empfänger zwei Anfragen pro Spielrunde, nur vor dem Würfeln. Mit „Faire Trades“ dürfen beide Seiten höchstens um den eingestellten Prozentsatz auseinanderliegen. Eine Anfrage wird sofort beantwortet; das Spiel wartet höchstens 30 Sekunden. Ausgebaute Branchen sind nicht handelbar. Anfragen, Annahmen und Ablehnungen erscheinen im Tischchat. Miete, Steuern, Bussen und Käufe bestätigst du im Handy innert 10 Sekunden per Wisch nach rechts; Ausbauten werden sofort gebucht. Fehlt Geld für eine Pflichtzahlung, läuft keine Frist: Du beleihst, verkaufst Stufen oder Firmen, und alle sehen live, was du verkaufst. Sobald das Geld reicht, startet die 10-Sekunden-Frist. „Bank finanzieren lassen“ erledigt das automatisch; reicht der Besitz nicht, folgt der Konkurs. „Bankrott melden“ lässt nur dich ausscheiden; für ein Unentschieden stimmen alle ab.",
         ],
         [
           "Blackjack",
-          "Wer auf dem Casino landet, erhält 10M und lädt alle ein. Nach 10 Sekunden sind alle im Casino, danach 5 Sekunden für Teilnehmen oder Zuschauen und 20 Sekunden für den Einsatz: Gastgeber bis 40M, alle anderen bis 10M. Gespielt wird von rechts nach links, je Entscheidung 10 Sekunden (sonst Bleiben). Verdoppeln und Teilen sind möglich. Der Dealer zieht bis 16 und bleibt ab 17. Auszahlung: 2× bei Sieg, 1× bei Gleichstand, 2.5× bei Blackjack.",
+          "Wer auf dem Casino landet, erhält 10M und lädt alle ein. Nach 10 Sekunden sind alle im Casino, danach 5 Sekunden für Teilnehmen oder Zuschauen und 25 Sekunden für den Einsatz: Gastgeber bis 40M, alle anderen bis 10M, jeder Betrag ab 0.01M. Mit der Chancekarte „VIP-Einladung ins Casino“ setzt du in der nächsten Runde ohne Limit. Gespielt wird mit zwei Kartendecks von rechts nach links, je Entscheidung 12 Sekunden (sonst Bleiben). Verdoppeln und Teilen sind möglich. Der Dealer zieht bis 16 und bleibt ab 17. Auszahlung: 2× bei Sieg, 1× bei Gleichstand, 2.5× bei Blackjack. Hausregel: Gleichstand bei 21 gewinnt der Spieler.",
         ],
         [
           "Wertung",
@@ -397,7 +398,11 @@ const hints: Record<string, string> = {
   "Marktbewegung je Spielrunde":
     "Zum Rundenschluss bewegen sich alle Branchen zufällig um bis zu ±3 %. Hält den Markt lebendig.",
   Darlehensfrist:
-    "So viele Runden bleibt ein Darlehen offen. Eine Runde vorher gibt es eine Erinnerung, danach wird die Rückzahlung (Darlehen plus 10 %) zu Beginn des eigenen Zugs zur Pflichtzahlung.",
+    "So viele Runden bleibt ein Darlehen offen. Eine Runde vorher gibt es eine Erinnerung. In der Runde der Fälligkeit tilgst du selbst vor dem Würfeln; sonst geht die Firma an die Bank zurück.",
+  "Triple: freie Feldwahl":
+    "Zeigen beide Zahlenwürfel und der Tempowürfel dieselbe Zahl (1, 2 oder 3), wählst du ein beliebiges Feld auf dem Brett und fährst dorthin.",
+  "Faire Trades":
+    "Handelsanfragen sind nur möglich, wenn beide Seiten etwa gleich viel wert sind: Geld + Firmenwert abzüglich Darlehen + 10M je Besitzkarte.",
   "Auktionen bei Verkauf":
     "Verkaufte Felder werden von der Bank ohne Zeitlimit versteigert, bis alle anderen gepasst haben. Ein abgelehnter Kauf löst keine Auktion aus. Mindestabstand: 1M.",
   "Bot-Übernahme bei Unterbrechung":
@@ -485,10 +490,11 @@ export function Lobby({
   const update = (delta: Partial<Settings>) =>
     send({ type: "SETTINGS", settings: { ...defaults, ...s, ...delta } });
   const bool = (
-    key: "hidden" | "auto" | "auctions" | "full" | "even" | "perRound" | "takeover" | "competitive",
+    key: "hidden" | "auto" | "auctions" | "full" | "even" | "perRound" | "takeover" | "competitive" | "triple",
     text: string,
+    note?: string,
   ) => (
-    <div className="setting" key={key}>
+    <div className={note ? "setting rule-card" : "setting"} key={key}>
       <label className="check">
         <input
           type="checkbox"
@@ -498,6 +504,7 @@ export function Lobby({
         {text}
       </label>
       <Help label={text} />
+      {note && <small>{note}</small>}
     </div>
   );
   return (
@@ -579,6 +586,7 @@ export function Lobby({
           </>}
           <Select label="Startguthaben (Mio.)" value={s.start} options={[250, 500, 750, 1000].map((n) => [n, String(n)])} change={(value) => update({ start: +value })} />
           <Select label="Würfel" value={s.dice} options={[[2, "2 Zahlenwürfel"], [3, "2 Zahlenwürfel + Tempowürfel"]]} change={(value) => update({ dice: +value as 2 | 3 })} />
+          {s.dice === 3 && bool("triple", "Triple: freie Feldwahl")}
           <Select label="Zuglimit" value={s.limit} options={[[90, "90 Sekunden"], [120, "120 Sekunden"], [0, "Ohne Limit"]]} change={(value) => update({ limit: +value as Settings["limit"] })} />
         </section>
         <section className="rule-group">
@@ -586,15 +594,17 @@ export function Lobby({
           <Select label="Mietniveau" value={s.rent} options={[[7500, "Entspannt · 0.75×"], [10000, "Normal · 1×"], [12500, "Hart · 1.25×"]]} change={(value) => update({ rent: +value as Settings["rent"] })} />
           <Select label="Volatilität" value={s.volatility} options={["Ruhig", "Normal", "Wild"]} change={(value) => update({ volatility: value as Settings["volatility"] })} />
           <Select label="Darlehensfrist" value={s.loanRounds ?? defaults.loanRounds} options={loanTerms.map((rounds) => [rounds, `${rounds} Runden`])} change={(value) => update({ loanRounds: +value })} />
+          <Select label="Faire Trades" value={s.fair ?? 0} options={fairLevels.map((level) => [level, level ? `Werte ±${level} %` : "Ohne Prüfung"])} change={(value) => update({ fair: +value })} />
           {bool("auto", "Marktbewegung je Spielrunde")}
           {bool("auctions", "Auktionen bei Verkauf")}
           {bool("hidden", "Fremde Kontostände verbergen")}
         </section>
-        <section className="rule-group">
+        <section className="rule-group build-rules">
           <h3>Bauregeln</h3>
-          {bool("full", "Vollständige Branche zum Ausbau")}
-          {bool("even", "Gleichmässig bauen")}
-          {bool("perRound", "Ein Ausbau je Branche und Runde")}
+          <p>Jede Regel gilt für sich und lässt sich einzeln ein- oder ausschalten.</p>
+          {bool("full", "Vollständige Branche zum Ausbau", "Ausbau erst, wenn dir alle Firmen der Branche gehören.")}
+          {bool("even", "Gleichmässig bauen", "Keine Firma einer Branche darf mehr als eine Stufe vor den anderen liegen.")}
+          {bool("perRound", "Ein Ausbau je Branche und Runde", "Pro Spielrunde höchstens eine neue Stufe in derselben Branche.")}
         </section>
         <section className="rule-group">
           <h3>Tisch</h3>

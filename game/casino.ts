@@ -36,13 +36,24 @@ export type Casino = {
   dealer: number[];
   shoe: number[];
   cursor: number;
+  /** Plätze mit VIP-Karte: Einsatz in dieser Runde ohne Limit. */
+  vip?: string[];
   dealtAt?: number;
   settledAt?: number;
 };
 export const casinoBonus = 10 * M;
-export const dealStep = 550;
-export const stakeLimit = (table: Pick<Casino, "host" | "bonus">, id: string) =>
+/** Kleinster Einsatz und Schrittweite: 0.01M. */
+export const minStake = M / 100;
+export const dealStep = 850;
+export const holeReveal = 1000;
+export const settleStart = 2200;
+export const dealerStep = 1200;
+export const verdictStep = 3000;
+export const decisionMs = 12000;
+export const normalLimit = (table: Pick<Casino, "host" | "bonus">, id: string) =>
   id === table.host ? 4 * table.bonus : table.bonus;
+export const stakeLimit = (table: Pick<Casino, "host" | "bonus" | "vip">, id: string) =>
+  table.vip?.includes(id) ? Number.MAX_SAFE_INTEGER : normalLimit(table, id);
 export const cardValue = (value: number) => {
   const rank = (value % 13) + 1;
   return rank === 1 ? 11 : Math.min(10, rank);
@@ -56,7 +67,7 @@ export const canSplit = (hand: Hand, cash: number) =>
 export const canDouble = (hand: Hand, cash: number) =>
   hand.cards.length === 2 && !hand.doubled && cash >= hand.own;
 export function settleTime(table: Casino) {
-  return 1600 + Math.max(0, table.dealer.length - 2) * 900 + table.hands.length * 2600 + 2400;
+  return settleStart + Math.max(0, table.dealer.length - 2) * dealerStep + table.hands.length * verdictStep + 2600;
 }
 export function score(cards: number[]) {
   let soft = 0,
@@ -82,11 +93,9 @@ export function payout(hand: Hand, dealer: number[]) {
   if (points > 21) return 0;
   if (natural(dealer)) return blackjack ? total : 0;
   if (blackjack) return rate(total, 25000);
-  return house > 21 || points > house
-    ? total * 2
-    : points === house
-      ? total
-      : 0;
+  if (house > 21 || points > house) return total * 2;
+  // Hausregel zugunsten der Spieler: Gleichstand bei 21 gewinnt der Spieler.
+  return points === house ? (points === 21 ? total * 2 : total) : 0;
 }
 export function joinCasino(
   table: Casino,
@@ -98,8 +107,8 @@ export function joinCasino(
     throw Error("Einsatzfenster geschlossen");
   if (
     !Number.isSafeInteger(amount) ||
-    amount <= 0 ||
-    amount % (M / 2) ||
+    amount < minStake ||
+    amount % minStake ||
     amount > cash ||
     amount > stakeLimit(table, id)
   )
@@ -122,7 +131,7 @@ export function deal(table: Casino, rng: Random) {
       table.seats.indexOf(left.id) - table.seats.indexOf(right.id),
   );
   table.shoe = shuffle(
-    Array.from({ length: 312 }, (_, index) => index % 52),
+    Array.from({ length: 104 }, (_, index) => index % 52),
     rng,
   );
   for (let turn = 0; turn < 2; turn++) {

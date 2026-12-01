@@ -4,6 +4,8 @@ export const diceText = (dice: number[], total: number) =>
 export const revealMs = 1200;
 export const moveMs = 2000;
 export const stepMs = 260;
+/** So lange bleibt eine gezogene Ereignis- oder Chancekarte sichtbar. */
+export const cardLinger = 7000;
 export const travelTime = (steps: number, transfer=false) => transfer ? Math.max(900, Math.min(steps, 40) * stepMs) : moveMs + Math.max(1,Math.min(steps, 40)) * stepMs;
 
 export function rollDistance(

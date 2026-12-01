@@ -1,0 +1,1 @@
+Spielkarten: Vector Playing Cards von Byron Knoll (gemeinfrei / Public Domain), Quelle: https://github.com/notpeter/Vector-Playing-Cards - als WebP (250 px) gerastert.

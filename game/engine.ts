@@ -1,6 +1,6 @@
 import { board, M, money, rate, recoveryBonus, startBonus, taxes } from "./board.ts";
 import { card, cashEffect, couponCap, gamble, insuranceCap } from "./cards.ts";
-import { diceText, revealMs, rollDistance, travelTime } from "./dice.ts";
+import { cardLinger, diceText, revealMs, rollDistance, travelTime } from "./dice.ts";
 import { phraseText, type PhraseKind } from "./phrases.ts";
 import {
   secure,
@@ -16,6 +16,9 @@ import {
   splitHand,
   canSplit,
   canDouble,
+  decisionMs,
+  minStake,
+  normalLimit,
   type Random,
 } from "./casino.ts";
 import {
@@ -104,7 +107,7 @@ function manage(s: Game, now: number) {
     s.deadline,
     (s.movement?.at ?? now) +
       travelTime(s.movement?.path.length ?? 0) +
-      (s.lastCard || s.result ? 4200 : 500),
+      (s.lastCard ? cardLinger + 200 : s.result ? 4200 : 500),
   );
 }
 function jail(s: Game, now: number, rng: Random = secure) {
@@ -156,32 +159,21 @@ function loanCheck(s: Game, now: number) {
     loans = board.filter((tile) => s.assets[tile.id].owner === p.id && s.assets[tile.id].loan);
   for (const tile of loans) s.assets[tile.id].due ??= s.round + term;
   for (const tile of loans.filter((tile) => s.assets[tile.id].due === s.round + 1))
-    log(s, now, "Konto", `Erinnerung: Darlehen ${tile.short} von ${p.name} ist nächste Runde fällig · ${money(repayAmount(s.assets[tile.id].loan))}`);
-  const due = loans.filter((tile) => s.assets[tile.id].due! <= s.round);
-  if (!due.length) return;
-  const names = due.map((tile) => tile.short).join(", "),
-    amount = sum(due.map((tile) => repayAmount(s.assets[tile.id].loan)));
-  log(s, now, "Konto", `Darlehen fällig: ${p.name} muss ${names} zurückzahlen · ${money(amount)}`);
-  debt(s, amount, null, `Darlehensrückzahlung ${names}`, now, { loans: due.map((tile) => tile.id), resume: true });
-}
-/** Hält eine Darlehensrückzahlung aktuell, falls belehnte Firmen inzwischen verkauft wurden. */
-function refreshLoans(s: Game) {
-  const bill = s.debt, p = current(s);
-  if (!bill?.loans) return;
-  bill.loans = bill.loans.filter((id) => s.assets[id].owner === p.id && s.assets[id].loan);
-  bill.amount = sum(bill.loans.map((id) => repayAmount(s.assets[id].loan)));
-}
-function settled(s: Game, bill: NonNullable<Game["debt"]>, now: number) {
-  for (const id of bill.loans ?? []) {
-    s.assets[id].loan = 0;
-    delete s.assets[id].due;
+    log(s, now, "Konto", `Erinnerung: Darlehen ${tile.short} von ${p.name} ist nächste Runde fällig · ${money(repayAmount(s.assets[tile.id].loan))}`, "Darlehensfrist");
+  for (const tile of loans.filter((tile) => s.assets[tile.id].due! <= s.round)) {
+    if (p.cash < repayAmount(s.assets[tile.id].loan)) foreclose(s, p, tile.id, "zu wenig Geld für die Rückzahlung", now);
+    else log(s, now, "Konto", `${p.name}: Darlehen ${tile.short} ist jetzt fällig · vor dem Würfeln tilgen, sonst geht ${tile.short} an die Bank`, "Darlehensfrist");
   }
-  s.debt = null;
-  if (bill.resume) {
-    // Die Geldbeschaffung hat keine Frist; danach bleibt genug Zeit für den eigentlichen Zug.
-    if (s.turnDeadline) s.turnDeadline = Math.max(s.turnDeadline, now + 20000);
-    phase(s, "roll", now);
-  } else manage(s, now);
+}
+/** Nicht getilgte fällige Darlehen: Die belehnte Firma geht ohne Zahlung an die Bank zurück. */
+function foreclose(s: Game, p: Player, id: number, why: string, now: number) {
+  Object.assign(s.assets[id], { owner: null, loan: 0, levels: [] });
+  delete s.assets[id].due;
+  log(s, now, "Konto", `${p.name}: ${board[id].short} geht an die Bank zurück (${why})`, "Darlehensfrist");
+}
+function forecloseDue(s: Game, p: Player, now: number) {
+  for (const tile of board.filter((tile) => s.assets[tile.id].owner === p.id && s.assets[tile.id].loan && s.assets[tile.id].due !== undefined && s.assets[tile.id].due! <= s.round))
+    foreclose(s, p, tile.id, "Darlehen nicht getilgt", now);
 }
 /** Geldbeschaffung während einer Pflichtzahlung; die Schritte sind für alle sichtbar. */
 function fund(s: Game, p: Player, tile: number, op: "loan" | "reduce" | "sell", now: number) {
@@ -189,7 +181,6 @@ function fund(s: Game, p: Player, tile: number, op: "loan" | "reduce" | "sell", 
   if (op === "sell" && s.settings.auctions) (s.saleQueue ??= []).push(tile);
   if (!s.debt || s.debt.purchase) return;
   s.debt.steps = [...(s.debt.steps ?? []), { tile, op, amount }];
-  refreshLoans(s);
 }
 function debt(
   s: Game,
@@ -197,13 +188,12 @@ function debt(
   to: string | null,
   reason: string,
   now: number,
-  extra: Partial<NonNullable<Game["debt"]>> = {},
 ) {
   if (amount <= 0) {
     manage(s, now);
     return;
   }
-  s.debt = { amount, to, reason, ...extra };
+  s.debt = { amount, to, reason };
   // Die Zahlungsfrist läuft nur, solange das Bargeld reicht; die Geldbeschaffung hat keine Frist.
   phase(s, "debt", now, current(s).cash >= amount ? 10 : 0);
 }
@@ -230,6 +220,7 @@ function openCasino(s: Game, now: number, rng: Random) {
     dealer: [],
     shoe: [],
     cursor: 0,
+    vip: s.players.filter((other) => queue.includes(other.id) && other.cards.includes("C24")).map((other) => other.id),
   };
   s.result = null;
   log(s, now, "Casino", `${p.name} erhält ${money(casinoBonus)} und lädt ins Casino ein`);
@@ -246,7 +237,7 @@ function casinoBetStage(s: Game, now: number) {
   const table = s.casino!;
   table.answers = [...table.queue];
   if (!table.seats.length) closeCasino(s, now, "Niemand spielt mit.");
-  else phase(s, "casinoBet", now, 20);
+  else phase(s, "casinoBet", now, 25);
 }
 function closeCasino(s: Game, now: number, text: string) {
   s.casino = null;
@@ -465,7 +456,7 @@ function casinoNext(s: Game, now: number, lead = 0) {
   if (index >= 0) {
     table.cursor = index;
     phase(s, "blackjack", now, 0);
-    s.deadline = now + lead + 10000;
+    s.deadline = now + lead + decisionMs;
     return;
   }
   dealerFinish(table);
@@ -523,7 +514,8 @@ function settleDebt(s: Game, now: number, rng: Random) {
   const bill = s.debt!;
   if (p.cash >= bill.amount) {
     if (bill.amount > 0) transfer(s, p, bill, now);
-    settled(s, bill, now);
+    s.debt = null;
+    manage(s, now);
     return;
   }
   s.debt = null;
@@ -778,6 +770,7 @@ export function apply(
     case "ROLL_DICE": {
       turn();
       at("roll");
+      forecloseDue(s, p, now);
       s.dice = dice(s, rng);
       s.rolls++;
       s.lastCard = "";
@@ -792,6 +785,20 @@ export function apply(
       };
       const double = s.dice[0] === s.dice[1];
       s.extra = false;
+      if (s.settings.triple && s.settings.dice === 3 && !p.jail && double && s.dice[2] <= 3 && s.dice[2] === s.dice[0]) {
+        // Triple (drei gleiche Zahlen): freie Feldwahl statt Bewegung, kein Zusatzwurf.
+        s.doubles = 0;
+        const normal = (p.pos + s.dice[0] * 3) % 40;
+        s.bus = board
+          .filter((tile) => tile.id !== p.pos && tile.id !== 30)
+          .map((tile) => ({ steps: (tile.id - p.pos + 40) % 40, target: tile.id }))
+          .sort((left, right) => Number(left.target === normal) - Number(right.target === normal));
+        s.triple = true;
+        log(s, now, "Zug", `${p.name} würfelt ein Triple ${diceText(s.dice, s.dice[0] * 3)} · freie Feldwahl`);
+        phase(s, "bus", now, 0);
+        s.deadline = now + revealMs + 30000;
+        break;
+      }
       if (p.jail && !double) {
         p.jail--;
         manage(s, now);
@@ -837,7 +844,8 @@ export function apply(
       const option = s.bus?.find((item) => item.steps === cmd.steps);
       insist(option, "Dieses Busziel ist nicht wählbar");
       delete s.bus;
-      log(s, now, "Zug", `${p.name} fährt mit dem Bus ${option.steps} Felder → ${board[option.target].short}`);
+      log(s, now, "Zug", s.triple ? `${p.name} wählt per Triple ${board[option.target].short}` : `${p.name} fährt mit dem Bus ${option.steps} Felder → ${board[option.target].short}`);
+      delete s.triple;
       travel(s, option.steps, true, now, 0, false, true);
       s.movement!.distance = option.steps;
       break;
@@ -849,6 +857,7 @@ export function apply(
       at("roll");
       insist(p.jail);
       if (cmd.type === "JAIL_WAIT") {
+        forecloseDue(s, p, now);
         p.jail--;
         manage(s, now);
       } else {
@@ -891,7 +900,8 @@ export function apply(
         settleDebt(s, now, rng);
       } else {
         transfer(s,p,invoice,now);
-        settled(s, invoice, now);
+        s.debt = null;
+        manage(s, now);
       }
       break;
     }
@@ -937,8 +947,7 @@ export function apply(
       }
       insist(s.debt && !s.debt.purchase && (cmd.op === "sell" || cmd.op === "loan" || cmd.op === "reduce"), "Nur zur Begleichung einer offenen Zahlung");
       fund(s, p, cmd.tile, cmd.op, now);
-      if (s.debt.loans && !s.debt.loans.length) settled(s, s.debt, now);
-      else if (p.cash >= s.debt.amount && !s.deadline) s.deadline = now + 10000;
+      if (p.cash >= s.debt.amount && !s.deadline) s.deadline = now + 10000;
       break;
     case "REACT":
       turn();
@@ -980,7 +989,7 @@ export function apply(
       const table = s.casino!;
       insist(table.queue.includes(id) && !table.answers.includes(id), "Bereits entschieden");
       if (cmd.yes) {
-        insist(balance(s, id) >= M / 2, "Zu wenig Guthaben für einen Einsatz");
+        insist(balance(s, id) >= minStake, "Zu wenig Guthaben für einen Einsatz");
         table.seats = id === table.host ? [id, ...table.seats] : [...table.seats, id];
         if (id !== table.host) botSay(s, p, "casino", now, rng);
       }
@@ -997,6 +1006,10 @@ export function apply(
       } else {
         joinCasino(table, id, cmd.amount, balance(s, id));
         book(p, -cmd.amount, "Casino-Einsatz", now);
+        if (cmd.amount > normalLimit(table, id) && p.cards.includes("C24")) {
+          discard(s, p, "C24");
+          log(s, now, "Casino", `${p.name} setzt mit der VIP-Karte ${money(cmd.amount)}`);
+        }
       }
       if (table.seats.every((seat) => table.hands.some((hand) => hand.id === seat))) beginDeal(s, now, rng);
       break;
@@ -1013,7 +1026,7 @@ export function apply(
         insist(canSplit(hand, balance(s, id)), "Teilen nicht möglich");
         book(p, -hand.own, "Casino: Hand geteilt", now);
         splitHand(table, table.cursor);
-        casinoNext(s, now, 2 * 700);
+        casinoNext(s, now, 2 * 1100);
         break;
       }
       if (cmd.type === "BLACKJACK_DOUBLE") {
@@ -1027,7 +1040,7 @@ export function apply(
         hand.cards.push(table.shoe.pop()!);
         hand.done = score(hand.cards) >= 21;
       } else hand.done = true;
-      casinoNext(s, now, cmd.type === "BLACKJACK_STAND" ? 300 : 700);
+      casinoNext(s, now, cmd.type === "BLACKJACK_STAND" ? 500 : 1100);
       break;
     }
     case "PROPOSE_TRADE":

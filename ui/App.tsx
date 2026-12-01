@@ -345,6 +345,9 @@ export function App() {
     }
     for (const event of v.events) {
       if (event.seq <= before.events || event.kind === "Lobby" || /^Handel: /.test(event.text) || (event.kind === "Zug" && / würfelt | mit dem Bus /.test(event.text))) continue;
+      const self = v.players.find((person) => person.id === v.me)?.name;
+      if (event.cause === "Darlehensfrist" && self && event.text.startsWith(`${self}: `) && / geht an die Bank zurück/.test(event.text))
+        setBanner({ id: `l${event.seq}`, kind: "warn", text: event.text.slice(self.length + 2) });
       fresh.push({ id: `e${event.seq}`, kind: event.kind === "Casino" ? "casino" : /Gefängnis/.test(event.text) ? "jail" : "news", title: event.kind === "Markt" ? event.cause ?? "Marktbewegung" : event.kind === "Casino" ? "Casino" : event.kind === "Konto" ? "Konto" : "Spieltisch", text: event.text, tab: "News" });
     }
     if (fresh.length) setNotes((previous) => {
@@ -453,6 +456,7 @@ export function App() {
   };
   const pieces = v ? v.players.filter((p) => !p.out).map((p) => (trip.moving && v.movement?.player === p.id ? { ...p, pos: trip.position ?? p.pos } : p)) : demo;
   const myBus = v?.phase === "bus" && v.players[v.turn].id === v.me && !v.paused && !v.tradeUntil ? v.bus ?? [] : [];
+  const busMarks = v?.triple ? [] : myBus.map((item) => item.target);
   const pickField = (id: number) => {
     const option = myBus.find((item) => item.target === id);
     if (option) send({ type: "BUS_CHOOSE", steps: option.steps });
@@ -463,7 +467,7 @@ export function App() {
   const isCasino = !!table && !trip.moving && !away && (v?.phase !== "casinoInvite" || table.arrived.includes(v.me));
   const phase = v ? phaseNames[v.phase] : "Tischvorschau";
   const diceValues = v?.dice ?? [5, 3], printedDice = <b className="printed-dice">{diceValues.join(" · ")}</b>;
-  const flatBoard = <Flat pick={pickField} v={v} pieces={pieces} marks={myBus.map((item) => item.target)} dice={<div className="photo-dice" role="img" aria-label={`Würfel: ${diceValues.join(", ")}`}>{flat && gl ? <SceneGuard fallback={printedDice}><Suspense fallback={printedDice}><PhotoDice values={diceValues} at={v?.movement?.transfer ? 0 : trip.at} motion={effects} /></Suspense></SceneGuard> : printedDice}</div>} />;
+  const flatBoard = <Flat pick={pickField} v={v} pieces={pieces} marks={busMarks} dice={<div className="photo-dice" role="img" aria-label={`Würfel: ${diceValues.join(", ")}`}>{flat && gl ? <SceneGuard fallback={printedDice}><Suspense fallback={printedDice}><PhotoDice values={diceValues} at={v?.movement?.transfer ? 0 : trip.at} motion={effects} /></Suspense></SceneGuard> : printedDice}</div>} />;
   const purchase = v?.phase === "buy" && !v.paused && !trip.moving && v.players[v.turn].id === v.me;
   const camera = (key: string) => setCam(`${key}:${Date.now()}`);
   const testing = !!v && !v.code && v.host === v.me && !["lobby", "over"].includes(v.phase);
@@ -555,7 +559,7 @@ export function App() {
                           <Table
                             pieces={pieces}
                             pick={pickField}
-                            marks={myBus.map((item) => item.target)}
+                            marks={busMarks}
                             dice={v?.dice ?? [5, 3]}
                             roll={v?.rolls ?? 0}
                             cameraMode={cam}
@@ -573,7 +577,7 @@ export function App() {
                     )}
                   </div>
                   {v && <TurnDisplay v={v} trip={trip} />}
-                  {myBus.length > 0 && <div className="bus-hint" role="status">Bus: Klicke eines der markierten Felder ({myBus.map((item) => board[item.target].short).join(", ")})</div>}
+                  {myBus.length > 0 && <div className="bus-hint" role="status">{v?.triple ? "Triple! Tippe ein beliebiges Feld an, um dorthin zu fahren." : `Bus: Klicke eines der markierten Felder (${myBus.map((item) => board[item.target].short).join(", ")})`}</div>}
                   {purchase && <PurchaseOffer v={v} send={send} />}
                   {field !== null && !purchase && <FieldCard key={field} id={field} v={v} close={() => setField(null)} send={send} pay={pay} trade={tradeFor} />}
                   {table && away && <button className="back-to-casino" onClick={() => setAway(false)}><Spade size={16} />Zurück ins Casino</button>}

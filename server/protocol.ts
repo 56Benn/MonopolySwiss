@@ -6,7 +6,7 @@ const tile = z.int().min(0).max(39);
 const bundle = z.strictObject({
   cash: amount,
   assets: z.array(tile).max(28),
-  cards: z.array(z.enum(["C19", "C20", "C21", "C22"])).max(4),
+  cards: z.array(z.enum(["C19", "C20", "C21", "C22", "C24"])).max(5),
 });
 const settings = z.strictObject({
   start: z.literal([250, 500, 750, 1000]),
@@ -25,6 +25,8 @@ const settings = z.strictObject({
   takeover: z.boolean(),
   competitive: z.boolean(),
   loanRounds: z.literal([3, 4, 5, 6, 8, 10]),
+  triple: z.boolean(),
+  fair: z.literal([0, 10, 20, 30]),
 });
 const command: z.ZodType<Command> = z.discriminatedUnion("type", [
   z.strictObject({
@@ -50,7 +52,7 @@ const command: z.ZodType<Command> = z.discriminatedUnion("type", [
     ]),
   }),
   z.strictObject({ type: z.literal("CASINO_JOIN"), yes: z.boolean() }),
-  z.strictObject({ type: z.literal("BUS_CHOOSE"), steps: z.int().min(1).max(12) }),
+  z.strictObject({ type: z.literal("BUS_CHOOSE"), steps: z.int().min(1).max(39) }),
   z.strictObject({
     type: z.literal("BOT"),
     level: z.enum(["Einfach", "Mittel", "Schwer"]),

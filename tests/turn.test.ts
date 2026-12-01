@@ -10,7 +10,7 @@ test("Bots spielen mit Bus, Auktionen ohne Frist und Bauregeln mehrere Runden oh
   const bots = ["Einfach", "Mittel", "Schwer"].map((level, index) => player(`bot${index}`, `Bot ${index}`, index, level as "Einfach" | "Mittel" | "Schwer"));
   let s = newGame(bots[0]);
   s.players.push(bots[1], bots[2]);
-  s.settings = { ...s.settings, dice: 3, perRound: true, limit: 0 };
+  s.settings = { ...s.settings, dice: 3, perRound: true, limit: 0, triple: true, fair: 20, loanRounds: 3 };
   s = apply(s, "bot0", { type: "START" }, 0);
   let now = 1, stalled = 0;
   for (let step = 0; step < 4000 && s.phase !== "over" && s.round < 9; step++) {
@@ -95,7 +95,7 @@ test("Aufbauhilfe bei START nur für deutlich ärmere Plätze", () => {
   assert.equal(s.players[0].cash, 100 * M + 160 * M + 40 * M);
   assert.match(s.players[0].ledger.at(-1)!.reason, /START-Bonus ×2 \+ Aufbauhilfe/);
 });
-test("Darlehen: Erinnerung eine Runde vorher, dann Pflichtzahlung vor dem Würfeln", () => {
+test("Darlehen: Erinnerung, kein Pflichtmenü; selbst tilgen oder beim Würfeln geht die Firma an die Bank", () => {
   let s = table();
   s.round = 1;
   s.assets[3].owner = "a";
@@ -108,21 +108,56 @@ test("Darlehen: Erinnerung eine Runde vorher, dann Pflichtzahlung vor dem Würfe
   s = tick(s, 1);
   assert.equal(s.round, 5);
   assert.equal(s.phase, "roll");
-  assert.match(s.events.at(-1)!.text, /Erinnerung: Darlehen Swisscom von Anna ist nächste Runde fällig · 19\.8M/);
+  assert.ok(s.events.some((event) => /Erinnerung: Darlehen Swisscom von Anna ist nächste Runde fällig · 19\.8M/.test(event.text)));
   s.turn = 1;
   s.phase = "manage";
   s.deadline = 2;
   s = tick(s, 2);
   assert.equal(s.round, 6);
-  assert.equal(s.phase, "debt");
-  assert.deepEqual(s.debt?.loans, [3]);
-  assert.equal(s.debt?.amount, 19.8 * M);
-  assert.ok(s.deadline > 2);
-  s = apply(s, "a", { type: "CONFIRM_PAYMENT" }, 3);
-  assert.equal(s.assets[3].loan, 0);
-  assert.equal(s.assets[3].due, undefined);
   assert.equal(s.phase, "roll");
-  assert.equal(s.players[0].cash, 500 * M + 18 * M - 19.8 * M);
+  assert.equal(s.debt, null);
+  assert.match(s.events.at(-1)!.text, /Anna: Darlehen Swisscom ist jetzt fällig · vor dem Würfeln tilgen/);
+  const repaid = apply(s, "a", { type: "ASSET", tile: 3, op: "repay" }, 3);
+  assert.equal(repaid.assets[3].owner, "a");
+  assert.equal(repaid.assets[3].loan, 0);
+  assert.equal(repaid.players[0].cash, 500 * M + 18 * M - 19.8 * M);
+  const lost = apply(s, "a", { type: "ROLL_DICE" }, 3, () => 2);
+  assert.equal(lost.assets[3].owner, null);
+  assert.equal(lost.assets[3].loan, 0);
+  assert.equal(lost.players[0].cash, 518 * M);
+  assert.ok(lost.events.some((event) => event.text === "Anna: Swisscom geht an die Bank zurück (Darlehen nicht getilgt)"));
+  const poor = structuredClone(s);
+  poor.players[0].cash = 5 * M;
+  poor.turn = 1;
+  poor.phase = "manage";
+  poor.round = 6;
+  poor.deadline = 4;
+  const broke = tick(poor, 4);
+  assert.equal(broke.phase, "roll");
+  assert.equal(broke.assets[3].owner, null);
+  assert.match(broke.events.at(-1)!.text, /Swisscom geht an die Bank zurück \(zu wenig Geld/);
+});
+test("Triple mit Tempowürfel: freie Feldwahl, kein Zusatzwurf, START-Bonus beim Überqueren", () => {
+  let s = table();
+  s.settings.dice = 3;
+  s.settings.triple = true;
+  s.players[0].pos = 35;
+  s = apply(s, "a", { type: "ROLL_DICE" }, 0, () => 1);
+  assert.equal(s.phase, "bus");
+  assert.equal(s.triple, true);
+  assert.equal(s.extra, false);
+  assert.equal(s.bus?.length, 38);
+  assert.equal(s.bus?.at(-1)?.target, 1);
+  assert.ok(!s.bus?.some((option) => option.target === 30 || option.target === 35));
+  s = apply(s, "a", { type: "BUS_CHOOSE", steps: 16 }, 1);
+  s = tick(s, s.deadline);
+  assert.equal(s.players[0].pos, 11);
+  assert.equal(s.players[0].cash, 580 * M);
+  assert.equal(s.triple, undefined);
+  const off = table();
+  off.settings.dice = 3;
+  off.players[0].pos = 35;
+  assert.equal(apply(off, "a", { type: "ROLL_DICE" }, 0, () => 1).phase, "travel");
 });
 test("Ohne genügend Geld läuft keine Zahlungsfrist; erst gedeckte Zahlungen haben 10 Sekunden", () => {
   let s = table();
@@ -248,6 +283,23 @@ test("Bus: drei Ziele ohne Gefängnis, doppelte Ziele nur einmal, Wahl fährt oh
   const choice = apply(doubled, "a", { type: "ROLL_DICE" }, 0, () => same.shift()!);
   assert.deepEqual(choice.bus?.map((option) => option.target), [3, 5]);
   assert.equal(tick(choice, choice.deadline).phase, "travel");
+});
+test("VIP-Karte: nächste Casino-Runde ohne Einsatzlimit, Karte wird dabei verbraucht", () => {
+  let s = table();
+  s.players[1].cards = ["C24"];
+  s.players[0].pos = 18;
+  s = apply(s, "a", { type: "ROLL_DICE" }, 10, () => 0);
+  s = tick(s, s.deadline);
+  assert.deepEqual(s.casino?.vip, ["b"]);
+  const invited = s.deadline;
+  s = tick(s, invited);
+  s = apply(s, "b", { type: "CASINO_JOIN", yes: true }, invited + 100);
+  s = apply(s, "a", { type: "CASINO_JOIN", yes: false }, invited + 200);
+  assert.equal(s.phase, "casinoBet");
+  s = apply(s, "b", { type: "PLACE_CASINO_BET", amount: 12345 * (M / 100) }, invited + 300);
+  assert.deepEqual(s.players[1].cards, []);
+  assert.equal(s.players[1].cash, 500 * M - 12345 * (M / 100));
+  assert.match(s.events.at(-1)!.text, /VIP-Karte 123\.45M/);
 });
 test("Wer im Gefängnis sitzt, erhält keine Miete", () => {
   let s = table();

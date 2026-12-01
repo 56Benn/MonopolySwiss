@@ -310,7 +310,11 @@
 .bus-box { display:grid; gap:5px; margin-top:6px; padding:8px; background:#3a3218; border:1px solid #c9a94a; border-radius:8px; }
 .bus-box p { margin:0 0 4px; font-size:13px; }
 .app-shell .roll-readout { top:12px; transform:translateX(-50%); }
-.app-shell .board-card { animation:card-life 4s ease both; }
+.app-shell .board-card { animation:card-life 7s ease both; }
+.app-shell .board-card[data-tone=gain] { background:#173f6e; border-color:#7fb2ec; border-top-color:#7fb2ec; }
+.app-shell .board-card[data-tone=loss] { background:#6a1f1c; border-color:#ef8a7e; border-top-color:#ef8a7e; }
+.app-shell .board-card[data-tone=gain] small,.app-shell .board-card[data-tone=gain] .card-target { color:#bcd9ff; }
+.app-shell .board-card[data-tone=loss] small,.app-shell .board-card[data-tone=loss] .card-target { color:#ffc7bf; }
 .app-shell .board-card p { margin:6px 0; font-size:15px; }
 .app-shell .board-card .card-target { color:#ebc884; font-size:13px; }
 @keyframes card-life { 0% { opacity:0; transform:translate(-50%,-40%) scale(.85); } 10% { opacity:1; transform:translate(-50%,-50%) scale(1); } 88% { opacity:1; transform:translate(-50%,-50%) scale(1); } 100% { opacity:0; transform:translate(-50%,-56%) scale(.97); } }
@@ -428,6 +432,45 @@
 .bj-confirm { position:absolute; inset:0; z-index:12; display:grid; place-content:center; justify-items:center; gap:10px; padding:20px; background:#07110cd0; text-align:center; }
 .bj-confirm p { max-width:340px; margin:0; font-size:16px; color:#fff; }
 .bj-confirm div { display:flex; gap:8px; }
+
+/* Casino-Look: Filzdruck, echte Karten, Chips und runde Aktionsknöpfe */
+.casino-floor .bj-felt { padding:0; background:radial-gradient(ellipse at 50% 30%,#2ba158 0,#1c7d42 45%,#10582d 100%); }
+.bj-felt-print { position:absolute; inset:0; width:100%; height:100%; }
+.bj-print-big { font:700 38px 'Barlow Condensed',sans-serif; letter-spacing:3px; fill:#f6efd3; opacity:.62; }
+.bj-print-small { font:700 19px 'Barlow Condensed',sans-serif; letter-spacing:2px; fill:#f6efd3; opacity:.45; }
+.bj-ribbon { fill:#0c4425; stroke:#efe6c4; stroke-width:2; opacity:.9; }
+.bj-print-ribbon { font:700 22px 'Barlow Condensed',sans-serif; letter-spacing:1.5px; fill:#f6efd3; }
+.casino-floor .bj-card { display:block; padding:0; background:#fff; border:0; border-radius:calc(var(--card-w) * .07); box-shadow:0 4px 12px #000a; overflow:hidden; height:calc(var(--card-w) * 1.452); }
+.casino-floor .bj-card img { display:block; width:100%; height:100%; pointer-events:none; user-select:none; }
+.casino-floor .bj-card.back { padding:calc(var(--card-w) * .06); }
+.bj-back { display:block; width:100%; height:100%; border:2px solid #2148b8; border-radius:4px; background:repeating-conic-gradient(#2a57d1 0 25%,#e9effd 0 50%) 0 0/9px 9px; }
+.bj-score { position:absolute; z-index:4; translate:-100% 0; min-width:30px; padding:3px 7px; color:#fff; text-align:center; background:#151515e8; border:1px solid #ffffff55; border-radius:5px; font:800 15px/1.2 'Manrope Variable',sans-serif; box-shadow:0 2px 6px #0008; }
+.bj-score[data-bust] { background:#a32a22; }
+.bj-spot { position:absolute; z-index:1; translate:-50% -50%; border:2px solid; border-radius:50%; box-shadow:inset 0 0 0 5px #ffffff1c; opacity:.8; }
+.bj-spot[data-active=true] { opacity:1; box-shadow:inset 0 0 0 5px #ffffff33,0 0 16px #f1d690; }
+.casino-floor .bj-seat { translate:-50% 0; }
+.casino-floor .money-stack { width:60px; height:46px; }
+.casino-floor .money-stack i { left:15px; right:auto; top:6px; width:30px; height:30px; border:2px solid #7c5a00; border-radius:50%; background:radial-gradient(circle,#f6c935 0 50%,transparent 51%),repeating-conic-gradient(#fff 0 14deg,#e2a90c 14deg 45deg); box-shadow:0 2px 3px #0007; }
+.casino-floor .money-stack i:nth-child(2) { translate:0 -4px; } .casino-floor .money-stack i:nth-child(3) { translate:0 -8px; }
+.casino-floor .money-stack b { top:36px; }
+.casino-floor .bj-actions { justify-content:center; gap:14px 22px; width:100%; }
+.bj-side { display:flex; gap:14px; }
+.casino-floor .bj-actions .bj-round { display:grid; justify-items:center; gap:4px; min-width:0; min-height:0; padding:0; color:#fff; background:none; border:0; box-shadow:none; }
+.bj-round b { display:grid; place-items:center; width:62px; height:62px; border:3px solid #fff; border-radius:50%; font:800 21px 'Manrope Variable',sans-serif; box-shadow:inset 0 -5px 0 #0004,0 4px 12px #000a; }
+.bj-round small { font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; }
+.bj-round.stand b { background:radial-gradient(circle at 35% 30%,#ff6b5e,#c4271d); }
+.bj-round.hit b { background:radial-gradient(circle at 35% 30%,#6fe07a,#1f8f2e); }
+.bj-round.double b,.bj-round.split b { background:radial-gradient(circle at 35% 30%,#62a8f0,#1f5ea8); }
+.bj-round:disabled { opacity:.35; cursor:not-allowed; }
+.bj-round:not(:disabled):hover b { filter:brightness(1.12); }
+.loan-row { display:flex; gap:6px; align-items:center; }
+.loan-row button:first-child { flex:1; }
+.loan-alert[data-now] { background:#5a1f1a; border-color:#ef8a7e; }
+.fair-check { margin:8px 0; padding:6px 9px; color:#cfeedd; background:#1f3a2c; border:1px solid #5fa77a; border-radius:6px; font-size:12px; font-weight:700; }
+.fair-check[data-ok=false] { color:#ffd9d2; background:#4a2320; border-color:#c76a5e; }
+.build-rules>p { margin:0 0 4px; color:#b9cbbd; font-size:11px; }
+.rule-card { display:grid; grid-template-columns:1fr auto; align-items:center; margin:6px 0; padding:8px 10px; background:#14201b; border:1px solid #3c4b40; border-radius:8px; }
+.rule-card small { grid-column:1/-1; color:#b9cbbd; font-size:11px; }
 
 /* Mobil: Brett oben, Handy darunter */
 @media (max-width:900px) {

@@ -24,6 +24,8 @@ test("Alle Auszahlungen mit eigenem, freiem und gemischtem Einsatz", () => {
       [[0, 9], [0, 9], 1],
       [[9, 5, 4], [0, 9], 0],
       [[9, 8, 7], [9, 8, 7], 0],
+      [[9, 8, 1], [9, 9, 0], 2],
+      [[9, 9], [9, 9], 1],
     ] as [number[], number[], number][]) {
       assert.equal(
         payout({ id: "a", own, free, cards, done: true }, dealer),
@@ -58,4 +60,12 @@ test("Soft 17, mehrere Asse, Einsatzgrenzen und geteilte Hände", () => {
   assert.equal(payout({ id: "a", own: M, free: 0, cards: [0, 9], done: true, split: true }, [9, 7]), 2 * M);
   dealerFinish(table);
   assert.equal(table.dealer.length, 2);
+});
+test("Beliebige Einsätze ab 0.01M, VIP-Plätze ohne Limit", () => {
+  const table: Casino = { host: "a", bonus: 10 * M, queue: ["a", "b", "c"], arrived: [], answers: [], seats: ["a", "b", "c"], hands: [], dealer: [], shoe: [], cursor: 0, vip: ["c"] };
+  joinCasino(table, "b", 7.66 * M, 100 * M);
+  assert.throws(() => joinCasino(table, "a", 7.665 * M, 100 * M));
+  assert.throws(() => joinCasino(table, "a", M / 1000, 100 * M));
+  joinCasino(table, "c", 250 * M, 300 * M);
+  assert.throws(() => joinCasino(table, "a", 41 * M, 300 * M));
 });

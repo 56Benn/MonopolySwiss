@@ -24,6 +24,7 @@ export function project(s: Game, id: string) {
     rolls: s.rolls,
     movement: s.movement,
     bus: s.bus ?? null,
+    triple: !!s.triple,
     builds: s.builds ?? {},
     turnBuilds: s.turnBuilds ?? 0,
     extra: s.extra,
@@ -94,6 +95,7 @@ export function project(s: Game, id: string) {
       ? {
           host: table.host,
           bonus: table.bonus,
+          vip: table.vip ?? [],
           queue: table.queue,
           arrived: table.arrived,
           answers: table.answers,

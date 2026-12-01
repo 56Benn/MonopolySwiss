@@ -139,7 +139,7 @@ export function activityText(v: View, presence: Record<string, Presence>) {
   if (v.casino) return "Casino-Runde läuft";
   if (v.phase === "auction") return `${verb("nimmst", "nimmt")} an einer Auktion teil`;
   if (v.phase === "debt") return v.payment?.raising ? `${verb("beschaffst", "beschafft")} Geld für eine Zahlung` : `${verb("machst", "macht")} eine Zahlung`;
-  if (v.phase === "bus") return `${verb("wählst", "wählt")} ein Busziel`;
+  if (v.phase === "bus") return v.triple ? `${verb("wählst", "wählt")} per Triple ein Feld` : `${verb("wählst", "wählt")} ein Busziel`;
   if (v.phase === "travel") return `${verb("fährst", "fährt")} über das Brett`;
   if (v.phase === "buy") return `${verb("entscheidest", "entscheidet")} über einen Kauf`;
   if (v.phase === "choice" || v.phase === "insurance") return `${verb("entscheidest", "entscheidet")} über eine Karte`;
@@ -170,10 +170,12 @@ function TurnActions({ v, send, trip, pay, home, toCasino, status }: { v: View; 
       </div>}
       <RollButton send={send} />
     </>}
-    {active && v.phase === "bus" && v.bus && <div className="bus-box" role="group" aria-label="Busziel wählen">
+    {active && v.phase === "bus" && v.bus && (v.triple ? <div className="bus-box" role="group" aria-label="Feld wählen">
+      <p><b>Triple!</b> Tippe ein beliebiges Feld auf dem Brett an, um dorthin zu fahren.</p>
+    </div> : <div className="bus-box" role="group" aria-label="Busziel wählen">
       <p><b>Bus!</b> Klicke ein markiertes Feld auf dem Brett oder wähle hier:</p>
       {v.bus.map((option) => <button key={option.target} className="wide" onClick={() => send({ type: "BUS_CHOOSE", steps: option.steps })}>{option.steps} Felder → {board[option.target].short}</button>)}
-    </div>}
+    </div>)}
     {!active && v.phase === "bus" && <p className="turn-note">{status}</p>}
     {active && v.phase === "buy" && <p className="turn-note">Entscheide auf dem Brett, ob du kaufst.</p>}
     {active && v.phase === "debt" && <p className="turn-note">{v.payment?.raising ? "Beschaffe das fehlende Geld im Handy. Solange es fehlt, läuft keine Frist." : "Bestätige die Überweisung im Handy."}</p>}
@@ -296,14 +298,21 @@ export function TradeDecision({ v, send }: { v: View; send: Sender }) {
     <p className="muted-line">Ohne Antwort wird die Anfrage automatisch abgelehnt.</p>
   </section>;
 }
-function LoanAlert({ v, pick }: { v: View; pick: (id: number) => void }) {
+function LoanAlert({ v, pick, pay }: { v: View; pick: (id: number) => void; pay: (request: PayRequest) => void }) {
   const urgent = board.filter((tile) => v.assets[tile.id].owner === v.me && loanDue(v, tile.id)?.urgent);
   if (!urgent.length || v.phase === "over") return null;
-  return <section className="loan-alert" role="alert">
+  const now = urgent.some((tile) => loanDue(v, tile.id)!.left <= 0), mine = v.players[v.turn].id === v.me && v.phase === "roll" && !v.tradeUntil;
+  return <section className="loan-alert" role="alert" data-now={now || undefined}>
     <TriangleAlert size={17} />
-    <div><b>Darlehen bald fällig</b>
-      {urgent.map((tile) => <button key={tile.id} onClick={() => pick(tile.id)}>{tile.short}: {money(repayAmount(v.assets[tile.id].loan))} · {loanDue(v, tile.id)!.text}</button>)}
-      <small>Tilge vor dem Würfeln über die Feldkarte, sonst wird die Rückzahlung zu Zugbeginn Pflicht.</small>
+    <div><b>{now ? "Darlehen jetzt fällig" : "Darlehen bald fällig"}</b>
+      {urgent.map((tile) => {
+        const due = loanDue(v, tile.id)!, amount = repayAmount(v.assets[tile.id].loan);
+        return <div key={tile.id} className="loan-row">
+          <button onClick={() => pick(tile.id)}>{tile.short}: {money(amount)} · {due.text}</button>
+          {due.left <= 0 && mine && <button className="primary" disabled={v.own.cash < amount} onClick={() => pay({ amount, reason: `Tilgung ${tile.short}`, to: "Spielbank", cmd: { type: "ASSET", tile: tile.id, op: "repay" } })}>Jetzt tilgen</button>}
+        </div>;
+      })}
+      <small>{now ? "Tilge vor dem Würfeln. Würfelst du ohne Tilgung, geht die Firma ohne Zahlung an die Bank zurück." : "Nächste Runde musst du vor dem Würfeln selbst tilgen, sonst geht die Firma an die Bank zurück."}</small>
     </div>
   </section>;
 }
@@ -404,7 +413,7 @@ export function Handset(props: HandsetProps) {
               <div><small>DEIN KONTO</small><Balance value={v.own.cash} effects={effects} /></div>
               <button onClick={() => setPage("Transaktionen")}>Transaktionen ansehen</button>
             </section>
-            <LoanAlert v={v} pick={pick} />
+            <LoanAlert v={v} pick={pick} pay={pay} />
             <TurnCard v={v} send={send} trip={trip} pay={pay} pick={pick} home={props.home} toCasino={props.toCasino} status={status} />
             <Seats v={v} presence={presence} tradeWith={tradeWith} />
             <TableVotes v={v} send={send} />

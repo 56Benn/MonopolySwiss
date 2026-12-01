@@ -19,8 +19,13 @@ export type Settings = {
   takeover: boolean;
   competitive: boolean;
   loanRounds: number;
+  /** Mit Tempowürfel: drei gleiche Zahlen erlauben ein frei gewähltes Zielfeld. */
+  triple: boolean;
+  /** Erlaubte Wertabweichung bei Handel in Prozent; 0 = ohne Prüfung. */
+  fair: number;
 };
 export const loanTerms = [3, 4, 5, 6, 8, 10];
+export const fairLevels = [0, 10, 20, 30];
 export const defaults: Settings = {
   start: 500,
   dice: 2,
@@ -38,6 +43,8 @@ export const defaults: Settings = {
   takeover: true,
   competitive: false,
   loanRounds: 5,
+  triple: false,
+  fair: 0,
 };
 export const presets: Record<string, Settings> = {
   Entspannt: {
@@ -69,8 +76,9 @@ export function validSettings(s: Settings) {
     ![0, 90, 120].includes(s.limit) ||
     ![7500, 10000, 12500].includes(s.rent) ||
     !loanTerms.includes(s.loanRounds) ||
+    !fairLevels.includes(s.fair) ||
     (
-      ["hidden", "auto", "auctions", "full", "even", "perRound", "takeover", "competitive"] as const
+      ["hidden", "auto", "auctions", "full", "even", "perRound", "takeover", "competitive", "triple"] as const
     ).some((key) => typeof s[key] !== "boolean")
   )
     throw Error("Ungültige Regeln: Ziel muss über dem Startguthaben liegen.");
@@ -153,6 +161,8 @@ export type Game = {
   boardEdition?: number;
   arrival?: { target:number; bonus:boolean; jail:boolean; depth:number };
   bus?: { steps: number; target: number }[];
+  /** Die Feldwahl stammt von einem Triple statt vom Bus. */
+  triple?: boolean;
   builds?: Record<string, number>;
   turnBuilds?: number;
   saleQueue?: number[];
@@ -210,10 +220,6 @@ export type Game = {
     to: string | null;
     reason: string;
     purchase?: { tile: number; coupon: boolean };
-    /** Fällige Darlehen, die mit dieser Zahlung getilgt werden. */
-    loans?: number[];
-    /** Nach der Zahlung geht der Zug mit dem Würfeln weiter. */
-    resume?: boolean;
     /** Öffentlich sichtbare Schritte der Geldbeschaffung. */
     steps?: { tile: number; op: "loan" | "reduce" | "sell"; amount: number }[];
   } | null;

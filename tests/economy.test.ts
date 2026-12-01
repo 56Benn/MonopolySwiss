@@ -86,6 +86,17 @@ test("Zielgleichstand und sofortiger erster Konkurs", () => {
   victory(other.s, 2, true);
   assert.deepEqual(other.s.winners, ["a"]);
 });
+test("Faire Trades: beide Seiten höchstens um die eingestellte Abweichung verschieden", () => {
+  const { s, p, q } = setup();
+  s.assets[6].owner = q.id;
+  s.settings.fair = 20;
+  const ask = (cash: number) => ({ type: "PROPOSE_TRADE" as const, to: q.id, give: { cash, assets: [], cards: [] }, want: { cash: 0, assets: [6], cards: [] } });
+  assert.throws(() => offer(s, p, ask(100 * M), 1), /fairer Handel/);
+  assert.throws(() => offer(s, p, ask(30 * M), 2), /fairer Handel/);
+  offer(s, p, ask(55 * M), 3);
+  s.settings.fair = 0;
+  offer(s, p, ask(100 * M), 4);
+});
 test("Handelszähler, Eigentumswechsel und ungültiges zweites Angebot", () => {
   const { s, p, q } = setup();
   const third = player("c", "C", 2);

@@ -1,7 +1,7 @@
 import { board, M, rate, taxes } from "../game/board.ts";
 import { couponCap } from "../game/cards.ts";
 import { score, stakeLimit } from "../game/casino.ts";
-import { buildBlock, buildPrice, members, quotedRent, repayAmount } from "../game/economy.ts";
+import { buildBlock, buildPrice, members, quotedRent, repayAmount, tradeGap, tradeValue } from "../game/economy.ts";
 import type { Command, Difficulty, Bundle } from "../game/model.ts";
 import type { View } from "../game/view.ts";
 
@@ -46,8 +46,12 @@ export function decide(v: View, level: Difficulty): Command | null {
   if (v.phase === "casinoInvite" && table && !table.arrived.includes(me.id)) return { type: "CASINO_ENTER" };
   if (v.phase === "casinoJoin" && table && !table.answers.includes(me.id))
     return { type: "CASINO_JOIN", yes: v.own.cash >= M && (table.host === me.id || free > 100 * M) };
-  if (v.phase === "casinoBet" && table?.seats.includes(me.id) && !table.hands.some((hand) => hand.id === me.id))
-    return { type: "PLACE_CASINO_BET", amount: Math.min(Math.floor(v.own.cash / (M / 2)) * (M / 2), table.host === me.id ? table.bonus : M, stakeLimit(table, me.id)) };
+  if (v.phase === "casinoBet" && table?.seats.includes(me.id) && !table.hands.some((hand) => hand.id === me.id)) {
+    const usual = Math.min(Math.floor(v.own.cash / (M / 2)) * (M / 2), table.host === me.id ? table.bonus : M, stakeLimit(table, me.id));
+    // Mit VIP-Karte setzt der Bot einen spürbaren Teil des freien Geldes.
+    const vip = table.vip.includes(me.id) ? Math.min(Math.floor(v.own.cash / (M / 2)) * (M / 2), floorM(Math.max(0, free) * 0.12)) : 0;
+    return { type: "PLACE_CASINO_BET", amount: Math.max(usual, vip) };
+  }
   if (v.phase === "blackjack" && table?.actor === me.id) {
     const hand = table.hands[table.cursor], points = score(hand.cards), up = score(table.dealer),
       pair = hand.cards.length === 2 && hand.cards[0] % 13 === hand.cards[1] % 13;
@@ -129,8 +133,9 @@ export function decide(v: View, level: Difficulty): Command | null {
       .filter((tile) => v.assets[tile.id].loan)
       .sort((left, right) => (v.assets[left.id].due ?? Infinity) - (v.assets[right.id].due ?? Infinity))[0];
     if (loan) {
-      const cost = repayAmount(v.assets[loan.id].loan), urgent = (v.assets[loan.id].due ?? Infinity) - v.round <= 1;
-      if (cost <= (urgent ? v.own.cash - reserve * 0.4 : free)) return { type: "ASSET", tile: loan.id, op: "repay" };
+      const cost = repayAmount(v.assets[loan.id].loan), left = (v.assets[loan.id].due ?? Infinity) - v.round;
+      // Fällig: sonst geht die Firma beim Würfeln an die Bank.
+      if (cost <= (left <= 0 ? v.own.cash : left <= 1 ? v.own.cash - reserve * 0.4 : free)) return { type: "ASSET", tile: loan.id, op: "repay" };
     }
     if (level !== "Einfach") {
       const proposal = propose();
@@ -161,15 +166,23 @@ export function decide(v: View, level: Difficulty): Command | null {
     const seed = (v.round * 7 + wanted.id * 3 + me.token) % 3;
     const mine = ownedBy(me.id).filter((tile) => tile.group !== wanted.group && tradeable(tile.id) && !v.assets[tile.id].loan && !familyOf(tile.id).some((other) => owner(other.id) === me.id));
     const swap = [...mine].sort((left, right) => Number(completesFor(right.id, partner)) - Number(completesFor(left.id, partner)) || Math.abs(v.assets[left.id].value - value) - Math.abs(v.assets[right.id].value - value))[0];
-    const premium = 1.1 + seed * 0.08;
+    const premium = 1.1 + seed * 0.08, want = { cash: 0, assets: [wanted.id], cards: [] };
+    // Bei fairen Trades wird das Geld so begrenzt, dass beide Seiten im erlaubten Rahmen liegen.
+    const fit = (give: Bundle): Bundle | null => {
+      if (!v.settings.fair) return give;
+      const ceiling = tradeValue(v, want) / (1 - v.settings.fair / 100), extra = tradeValue(v, { ...give, cash: 0 });
+      const capped = { ...give, cash: Math.min(give.cash, floorM(ceiling - extra)) };
+      return capped.cash >= 0 && tradeGap(v, capped, want) <= v.settings.fair ? capped : null;
+    };
     if (swap && seed !== 2) {
       const gap = floorM(Math.max(0, value * premium - v.assets[swap.id].value));
       const cash = seed === 0 ? Math.min(gap, floorM(free)) : Math.min(floorM(gap * 0.6), floorM(free));
-      if (v.assets[swap.id].value + cash >= value * 0.95)
-        return { type: "PROPOSE_TRADE", to: partner, give: { cash, assets: [swap.id], cards: [] }, want: { cash: 0, assets: [wanted.id], cards: [] } };
+      const give = fit({ cash, assets: [swap.id], cards: [] });
+      if (give && v.assets[swap.id].value + give.cash >= value * 0.95)
+        return { type: "PROPOSE_TRADE", to: partner, give, want };
     }
-    const cash = floorM(value * premium);
-    if (cash <= free) return { type: "PROPOSE_TRADE", to: partner, give: { cash, assets: [], cards: [] }, want: { cash: 0, assets: [wanted.id], cards: [] } };
+    const give = fit({ cash: floorM(value * premium), assets: [], cards: [] });
+    if (give && give.cash <= free) return { type: "PROPOSE_TRADE", to: partner, give, want };
     return null;
   }
 }

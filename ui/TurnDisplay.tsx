@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Dices, Layers3 } from "lucide-react";
 import { board, money } from "../game/board";
 import { card, cashEffect, effectText, gamble } from "../game/cards";
-import { diceText, moveMs, revealMs, travelTime } from "../game/dice";
+import { cardLinger, diceText, moveMs, revealMs, travelTime } from "../game/dice";
 import type { View } from "../game/view";
 
 const moves = { start: "fährt direkt zum START", zurich: "fährt zum Flughafen Zürich", next: "fährt zur nächsten Firma", back: "geht drei Felder zurück", jail: "muss direkt ins Gefängnis" } as const;
@@ -27,12 +27,21 @@ export function cardLines(v: View) {
   if (effect.kind === "keep") return [me ? "Diese Karte bleibt in deiner Hand." : `${p.name} behält diese Karte.`];
   return [`${me ? "Du wählst" : `${p.name} wählt`}: sicher ${gamble.safe}M oder 50/50 +${gamble.win}M bzw. −${gamble.loss}M.`];
 }
+/** Zahlung rot, Geldgewinn blau; Marktkarten nach Richtung, sonst neutral. */
+export function cardTone(v: View) {
+  const effect = card(v.lastCard).effect;
+  if (cashEffect(effect)) return effect.amount > 0 ? "gain" : "loss";
+  if (effect.kind === "move") return effect.target === "start" ? "gain" : effect.target === "jail" ? "loss" : "neutral";
+  if (effect.kind !== "market") return "neutral";
+  const signs = cardLines(v).map((line) => (/ steigt /.test(line) ? 1 : / fällt /.test(line) ? -1 : 0));
+  return signs.every((sign) => sign > 0) ? "gain" : signs.every((sign) => sign < 0) ? "loss" : "neutral";
+}
 
 export function useTrip(v: View | null) {
   const movement = v?.movement,
     at = movement?.at ? movement.at + (v?.clockOffset ?? 0) : 0,
     steps = movement?.path.length ?? 0,
-    linger = v?.lastCard ? 4000 : 0;
+    linger = v?.lastCard ? cardLinger : 0;
   const [stamp, setStamp] = useState(Date.now);
   useEffect(() => {
     if (!at) return;
@@ -95,6 +104,7 @@ export function TurnDisplay({
   return (
     <article
       className={`board-card ${v.lastCard.startsWith("C") ? "chance" : ""}`}
+      data-tone={cardTone(v)}
       role="status"
       key={key}
     >
