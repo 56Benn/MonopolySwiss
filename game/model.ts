@@ -378,8 +378,10 @@ export function say(s: Game, message: Omit<ChatMessage, "id">) {
   s.chat = [...s.chat, { id: ++s.seq, ...message }].slice(-60);
 }
 export const current = (s: Game) => s.players[s.turn];
+/** Gebunden: führendes Auktionsgebot und laufende Casino-Einsätze, die erst bei der Abrechnung gebucht werden. */
 export const reserved = (s: Game, id: string) =>
-  s.auction?.leader === id ? s.auction.bid : 0;
+  (s.auction?.leader === id ? s.auction.bid : 0) +
+  (s.casino?.hands ?? []).filter((hand) => hand.id === id).reduce((total, hand) => total + hand.own, 0);
 export const balance = (s: Game, id: string) =>
   s.players.find((person) => person.id === id)!.cash - reserved(s, id);
 export function book(p: Player, delta: number, reason: string, time: number) {

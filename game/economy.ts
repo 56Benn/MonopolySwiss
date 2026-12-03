@@ -68,7 +68,6 @@ export function rent(s: Pick<Game, "assets" | "settings"> & { players: { id: str
 export function worth(s: Game, p: Player) {
   return (
     p.cash +
-    (s.casino?.settledAt ? 0 : sum((s.casino?.hands ?? []).filter((hand) => hand.id === p.id).map((hand) => hand.own))) +
     sum(
       s.assets
         .filter((asset) => asset.owner === p.id)

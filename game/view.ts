@@ -55,11 +55,7 @@ export function project(s: Game, id: string) {
       cards: me.cards,
       ledger: me.ledger,
       cash: me.cash,
-      reserved:
-        reserved(s, id) +
-        (table && !table.settledAt
-          ? table.hands.filter((hand) => hand.id === id).reduce((total, hand) => total + hand.own, 0)
-          : 0),
+      reserved: reserved(s, id),
       worth: worth(s, me),
     },
     assets: s.assets,

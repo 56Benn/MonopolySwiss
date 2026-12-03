@@ -225,17 +225,18 @@ test("Casino: Bonus, Einladung, Teilnahme, Einsatzgrenze und genau eine Abrechnu
   assert.throws(() => apply(s, "b", { type: "PLACE_CASINO_BET", amount: 11 * M }, invited+300));
   assert.throws(() => apply(s, "a", { type: "PLACE_CASINO_BET", amount: 41 * M }, invited+300));
   s = apply(s, "a", { type: "PLACE_CASINO_BET", amount: 40 * M }, invited+400);
-  assert.equal(s.players[0].cash, 470 * M);
+  assert.equal(s.players[0].cash, 510 * M);
   s = apply(s, "b", { type: "PLACE_CASINO_BET", amount: null }, invited+500, () => 1);
   assert.deepEqual(s.casino?.seats, ["a"]);
   while (s.phase === "blackjack") s = apply(s, s.casino!.hands[s.casino!.cursor].id, { type: "BLACKJACK_STAND" }, invited+600);
   assert.equal(s.phase, "casinoSettle");
   assert.equal(s.result?.hands.length, 1);
-  const settled = s.players[0].cash;
+  const settled = s.players[0].cash, net = s.result!.hands[0].net;
+  assert.equal(settled, 510 * M);
   s = tick(s, s.deadline);
   assert.equal(s.phase, "manage");
   assert.equal(s.casino, null);
-  assert.equal(s.players[0].cash, settled);
+  assert.equal(s.players[0].cash, settled + net);
   assert.equal(s.extra, true);
   assert.throws(() => apply(s, "a", { type: "BLACKJACK_STAND" }));
 });
@@ -299,7 +300,8 @@ test("VIP-Karte: nächste Casino-Runde ohne Einsatzlimit, Karte wird dabei verbr
   assert.equal(s.phase, "casinoBet");
   s = apply(s, "b", { type: "PLACE_CASINO_BET", amount: 12345 * (M / 100) }, invited + 300);
   assert.deepEqual(s.players[1].cards, []);
-  assert.equal(s.players[1].cash, 500 * M - 12345 * (M / 100));
+  assert.equal(s.players[1].cash, 500 * M);
+  assert.equal(s.casino!.hands[0].own, 12345 * (M / 100));
   assert.match(s.events.at(-1)!.text, /VIP-Karte 123\.45M/);
 });
 test("Wer im Gefängnis sitzt, erhält keine Miete", () => {

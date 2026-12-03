@@ -53,10 +53,10 @@ export function decide(v: View, level: Difficulty): Command | null {
     return { type: "PLACE_CASINO_BET", amount: Math.max(usual, vip) };
   }
   if (v.phase === "blackjack" && table?.actor === me.id) {
-    const hand = table.hands[table.cursor], points = score(hand.cards), up = score(table.dealer),
+    const hand = table.hands[table.cursor], points = score(hand.cards), up = score(table.dealer), spare = v.own.cash - v.own.reserved,
       pair = hand.cards.length === 2 && hand.cards[0] % 13 === hand.cards[1] % 13;
-    if (pair && !hand.split && [0, 7].includes(hand.cards[0] % 13) && v.own.cash >= hand.stake) return { type: "BLACKJACK_SPLIT" };
-    if (hand.cards.length === 2 && !hand.doubled && (points === 10 || points === 11) && up < 10 && v.own.cash >= hand.stake) return { type: "BLACKJACK_DOUBLE" };
+    if (pair && !hand.split && [0, 7].includes(hand.cards[0] % 13) && spare >= hand.stake) return { type: "BLACKJACK_SPLIT" };
+    if (hand.cards.length === 2 && !hand.doubled && (points === 10 || points === 11) && up < 10 && spare >= hand.stake) return { type: "BLACKJACK_DOUBLE" };
     return { type: points < 12 || (points < 17 && up >= 7) ? "BLACKJACK_HIT" : "BLACKJACK_STAND" };
   }
 

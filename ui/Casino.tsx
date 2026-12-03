@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { ArrowLeftRight, Clock3, DoorOpen, Eye, Hand, Plus, Spade } from "lucide-react";
+import { ArrowLeftRight, Clock3, Coins, DoorOpen, Eye, Hand, Plus, Spade } from "lucide-react";
 import { cardValue, dealStep, dealerStep, decisionMs, holeReveal, minStake, normalLimit, score, settleStart, stakeLimit, verdictStep } from "../game/casino";
 import { M, money, tokenColors } from "../game/board";
 import type { View } from "../game/view";
@@ -58,7 +58,7 @@ export function CasinoInvite({ v, send }: { v: View; send: Sender }) {
     </motion.section>
   </div>;
 }
-function Card({ value, at, from, hidden, flip, appear, sound }: { value: number; at: Point; from: Point; hidden?: boolean; flip?: boolean; appear: number; sound: boolean }) {
+function Card({ value, at, from, hidden, flip, appear, sound, sideways }: { value: number; at: Point; from: Point; hidden?: boolean; flip?: boolean; appear: number; sound: boolean; sideways?: boolean }) {
   const fresh = Date.now() - appear < 900;
   useEffect(() => { if (fresh && sound) playSound(flip ? "flip" : "card"); }, [fresh, sound, flip]);
   const suit = Math.floor(value / 13), points = cardValue(value);
@@ -67,7 +67,7 @@ function Card({ value, at, from, hidden, flip, appear, sound }: { value: number;
     role="img"
     aria-label={hidden ? "Verdeckte Karte" : `${suitNames[suit]} ${rankNames[value % 13]}, Wert ${points === 11 ? "1 oder 11" : points}`}
     initial={!fresh ? false : flip ? { x: at.x, y: at.y, rotateY: 90 } : { x: from.x, y: from.y, rotate: -18, opacity: 0.3 }}
-    animate={{ x: at.x, y: at.y, rotate: 0, opacity: 1, rotateY: 0 }}
+    animate={{ x: at.x, y: at.y, rotate: sideways ? 90 : 0, opacity: 1, rotateY: 0 }}
     transition={{ duration: flip ? 0.6 : 0.9, ease: [0.2, 0.75, 0.3, 1] }}
   >
     {hidden ? <i className="bj-back" /> : <img src={cardImage(value)} alt="" draggable={false} />}
@@ -113,13 +113,35 @@ export function CasinoFloor({ v, send, sound, leave }: { v: View; send: Sender; 
   const handTime = (index: number) => settle + settleStart + extra * dealerStep + index * verdictStep;
   const order = (card: number, hand: number) => dealt + (card * (hands.length + 1) + hand) * dealStep;
   const handIndexes = (id: string) => hands.map((hand, index) => ({ hand, index })).filter((item) => item.hand.id === id);
-  // Karten f\u00e4chern leicht \u00fcberlappend \u00fcber dem Setzfeld; geteilte H\u00e4nde liegen nebeneinander.
+  // Karten fächern leicht überlappend über dem Setzfeld; geteilte Hände liegen nebeneinander.
   const handLeft = (anchor: Point, cards: number, part: number, parts: number) => anchor.x + (part - (parts - 1) / 2) * (cw + fan * 2) - (cw + fan * (cards - 1)) / 2;
   const cardAt = (anchor: Point, slot: number, cards: number, part: number, parts: number) => ({ x: handLeft(anchor, cards, part, parts) + slot * fan, y: anchor.y - ch / 2 - slot * 2 });
-  const me = v.players.find((person) => person.id === v.me)!, myHands = handIndexes(v.me);
+  const me = v.players.find((person) => person.id === v.me)!, myHands = handIndexes(v.me), spare = v.own.cash - v.own.reserved;
   const mySeat = seats.indexOf(v.me), actor = v.phase === "blackjack" ? hands[table.cursor] : undefined;
-  const pending = result ? myHands.reduce((total, { index }) => total + (now < handTime(index) + 2400 ? result.hands[index]?.paid ?? 0 : 0), 0) : 0;
-  const limit = stakeLimit(table, v.me), vip = limit > normalLimit(table, v.me);
+  // Einsätze sind nur reserviert; der Kontostand ändert sich erst mit der Bekanntgabe jeder Hand.
+  const revealed = result ? myHands.reduce((total, { index }) => total + (now >= handTime(index) ? result.hands[index]?.net ?? 0 : 0), 0) : 0;
+  const summary = result && myHands.length > 0 && myHands.every(({ index }) => now >= handTime(index) + 600) ? myHands.reduce((total, { index }) => total + (result.hands[index]?.net ?? 0), 0) : null;
+  const limit = stakeLimit(table, v.me), vip = limit > normalLimit(table, v.me), most = Math.min(limit, spare);
+  const canDouble = !!actor && actor.cards.length === 2 && !actor.doubled && spare >= actor.stake;
+  const canSplit = !!actor && actor.cards.length === 2 && !actor.split && actor.cards[0] % 13 === actor.cards[1] % 13 && spare >= actor.stake;
+  const myTurn = actor?.id === v.me && !confirmHit;
+  useEffect(() => {
+    if (!myTurn || !actor) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.repeat || (event.target instanceof HTMLElement && event.target.closest("input, textarea, select"))) return;
+      const code = event.key.toLowerCase();
+      if (code === "h") {
+        if (score(actor.cards) >= 19) setConfirmHit(true);
+        else send({ type: "BLACKJACK_HIT" });
+      } else if (code === "s") send({ type: "BLACKJACK_STAND" });
+      else if (code === "d" && canDouble) send({ type: "BLACKJACK_DOUBLE" });
+      else if (code === "t" && canSplit) send({ type: "BLACKJACK_SPLIT" });
+      else return;
+      event.preventDefault();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [myTurn, actor, canDouble, canSplit, send]);
   const center = (element: HTMLElement | null): Point => {
     const box = felt.current?.getBoundingClientRect(), rect = element?.getBoundingClientRect();
     return box && rect ? { x: rect.left - box.left + rect.width / 2 - 30, y: rect.top - box.top } : { x: w / 2, y: h };
@@ -148,19 +170,19 @@ export function CasinoFloor({ v, send, sound, leave }: { v: View; send: Sender; 
   const dealerAppear = (index: number) => (index < 2 ? order(index, hands.length) : settle + settleStart + (index - 2) * dealerStep);
   const dealerShown = dealerCards.filter((_, index) => dealt > 0 && now >= dealerAppear(index));
   const holeOpen = !!settle && now >= settle + holeReveal;
-  // Punkte z\u00e4hlen nur sichtbare, aufgedeckte Karten und wachsen so Karte f\u00fcr Karte.
+  // Punkte zählen nur sichtbare, aufgedeckte Karten und wachsen so Karte für Karte.
   const dealerPoints = dealerShown.filter((_, index) => index !== 1 || holeOpen);
   const dealerLeft = dealer.x - (cw + fan * (dealerShown.length - 1)) / 2;
   return <section className="casino-floor" aria-label="Blackjack-Tisch">
     <header className="casino-top">
-      <span><Spade size={16} />BLACKJACK · {v.phase === "casinoInvite" ? "Ankunft" : v.phase === "casinoJoin" ? "Teilnahme" : v.phase === "casinoBet" ? "Eins\u00e4tze" : v.phase === "blackjack" ? "Spiel" : "Abrechnung"}</span>
+      <span><Spade size={16} />BLACKJACK · {v.phase === "casinoInvite" ? "Ankunft" : v.phase === "casinoJoin" ? "Teilnahme" : v.phase === "casinoBet" ? "Einsätze" : v.phase === "blackjack" ? "Spiel" : "Abrechnung"}</span>
       {watcher && <span className="spectators"><Eye size={15} />Zuschauermodus</span>}
-      {watcher && <button onClick={leave}><DoorOpen size={15} />Zur\u00fcck zum Brett</button>}
+      {watcher && <button onClick={leave}><DoorOpen size={15} />Zurück zum Brett</button>}
     </header>
     <div className="bj-table" ref={felt} style={{ ["--card-w" as string]: `${cw}px` }}>
       <div className="bj-felt" aria-hidden="true"><Felt /></div>
       <div className="bj-shoe" style={{ left: shoe.x, top: shoe.y }} aria-label="Kartenschlitten" role="img"><i /><i /><i /></div>
-      {dealerPoints.length > 0 && <span className="bj-score" style={{ left: dealerLeft - 8, top: dealer.y + ch * 0.35 }} aria-label={`Dealer ${score(dealerPoints)} Punkte`}>{score(dealerPoints)}</span>}
+      {dealerPoints.length > 0 && <span className="bj-score" data-natural={(dealerPoints.length === 2 && score(dealerPoints) === 21) || undefined} style={{ left: dealerLeft - 8, top: dealer.y + ch * 0.35 }} aria-label={`Dealer ${score(dealerPoints)} Punkte`}>{dealerPoints.length === 2 && score(dealerPoints) === 21 ? "Blackjack" : score(dealerPoints)}</span>}
       {dealt > 0 && dealerCards.map((value, index) => {
         const appear = dealerAppear(index);
         if (now < appear) return null;
@@ -177,14 +199,15 @@ export function CasinoFloor({ v, send, sound, leave }: { v: View; send: Sender; 
           {mine.map(({ hand, index }, part) => {
             const verdict = result && settle && now >= handTime(index) ? result.hands[index] : null;
             const visible = hand.cards.filter((_, slot) => slot >= 2 || hand.split || now >= order(slot, index));
-            const leftX = handLeft(anchor, hand.cards.length, part, mine.length);
+            const leftX = handLeft(anchor, hand.cards.length, part, mine.length), natural = visible.length === 2 && !hand.split && score(visible) === 21;
             return <div key={index}>
               {hand.cards.map((value, slot) => {
                 const appear = slot < 2 && !hand.split ? order(slot, index) : 0;
                 if (appear && now < appear) return null;
-                return <Card key={slot} value={value} appear={appear || now} sound={sound} from={shoe} at={cardAt(anchor, slot, hand.cards.length, part, mine.length)} />;
+                const sideways = hand.doubled && slot === 2, at = cardAt(anchor, slot, hand.cards.length, part, mine.length);
+                return <Card key={slot} value={value} appear={appear || now} sound={sound} from={shoe} sideways={sideways} at={sideways ? { x: at.x + fan * 0.6, y: at.y + ch * 0.18 } : at} />;
               })}
-              {visible.length > 0 && <span className="bj-score" data-bust={score(visible) > 21 || undefined} style={{ left: leftX - 8, top: anchor.y - ch * 0.15 }} aria-label={`${person.name} ${score(visible)} Punkte`}>{score(visible)}</span>}
+              {visible.length > 0 && <span className="bj-score" data-natural={natural || undefined} data-bust={score(visible) > 21 || undefined} style={{ left: leftX - 8, top: anchor.y - ch * 0.15 }} aria-label={`${person.name} ${score(visible)} Punkte`}>{natural ? "Blackjack" : score(visible)}{hand.doubled && <small>verdoppelt</small>}</span>}
               {verdict && <span className="bj-verdict" data-result={verdict.net > 0 ? "win" : verdict.net < 0 ? "lose" : "push"} style={{ left: leftX + (cw + fan * (hand.cards.length - 1)) / 2, top: anchor.y - ch / 2 - 30 }}>{verdict.net > 0 ? "Gewonnen" : verdict.net < 0 ? "Verloren" : "Unentschieden"}</span>}
               {(!verdict || now < handTime(index) + 1100) && hand.stake > 0 && !(verdict && verdict.net < 0 && now >= handTime(index)) && !(flight && id === v.me && now < flight.at + 1150) && <Stack amount={hand.stake} from={spot} to={spot} />}
               {verdict && verdict.net < 0 && now < handTime(index) + 1200 && <Stack amount={hand.stake} from={spot} to={{ x: dealer.x - 30, y: dealer.y + ch / 2 }} />}
@@ -194,13 +217,18 @@ export function CasinoFloor({ v, send, sound, leave }: { v: View; send: Sender; 
           })}
           <div className="bj-seat" data-active={active} style={{ left: anchor.x, top: spotY + spotR + 6, borderColor: tokenColors[person.token] }}>
             <Avatar token={person.token} photo={person.photo} />
-            <span><b>{person.id === v.me ? "Du" : person.name}</b><small>{mine.length ? `Einsatz ${mine.map(({ hand }) => money(hand.stake)).join(" / ")}` : v.phase === "casinoBet" ? "setzt \u2026" : "dabei"}</small></span>
+            <span><b>{person.id === v.me ? "Du" : person.name}</b><small>{mine.length ? `Einsatz ${mine.map(({ hand }) => money(hand.stake)).join(" / ")}` : v.phase === "casinoBet" ? "setzt …" : "dabei"}</small></span>
             {active && <i className="seat-timer" style={{ width: `${Math.min(100, (left / decisionMs) * 100)}%` }} />}
           </div>
         </div>;
       })}
       {flight && mySeat >= 0 && <Stack key={flight.at} amount={flight.amount} from={flight.from} to={{ x: seatPoint(mySeat).x - 30, y: seatPoint(mySeat).y + ch / 2 + spotR - 6 }} />}
-      {v.phase === "casinoInvite" && <div className="bj-center" role="status"><Clock3 size={18} />Alle kommen an \u00b7 {arrived}/{table.queue.length}</div>}
+      {summary !== null && <motion.div className="bj-summary" data-result={summary > 0 ? "win" : summary < 0 ? "lose" : "push"} role="status" initial={{ opacity: 0, scale: 0.7 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.45 }}>
+        <small>DEIN ERGEBNIS</small>
+        <b>{summary > 0 ? `+${money(summary)}` : summary < 0 ? `−${money(-summary)}` : "±0"}</b>
+        <span>{summary > 0 ? "Gewonnen" : summary < 0 ? "Verloren" : "Unentschieden"}</span>
+      </motion.div>}
+      {v.phase === "casinoInvite" && <div className="bj-center" role="status"><Clock3 size={18} />Alle kommen an · {arrived}/{table.queue.length}</div>}
       {v.phase === "casinoJoin" && (table.answers.includes(v.me) ? <div className="bj-center" role="status">{seats.includes(v.me) ? "Du spielst mit." : "Du schaust zu."} Entscheidungen: {deciding}/{table.queue.length}</div>
         : <div className="bj-center bj-choice" role="dialog" aria-label="Teilnahme">
           <strong>Spielst du mit?</strong>
@@ -209,7 +237,7 @@ export function CasinoFloor({ v, send, sound, leave }: { v: View; send: Sender; 
         </div>)}
     </div>
     <footer className="bj-controls">
-      <div className="bj-balance" ref={balance}><small>KONTOSTAND</small><b>{money(v.own.cash - pending)} CHF</b></div>
+      <div className="bj-balance" ref={balance}><small>KONTOSTAND</small><b>{money(v.own.cash + revealed)} CHF</b>{v.own.reserved > 0 && !result && <small className="bj-reserved">davon im Spiel: {money(v.own.reserved)}</small>}</div>
       {v.phase === "casinoBet" && seats.includes(v.me) && !myHands.length && <form className="bj-bet" onSubmit={(event) => {
         event.preventDefault();
         const value = Math.round(Number(amount) * 100) * minStake;
@@ -219,24 +247,28 @@ export function CasinoFloor({ v, send, sound, leave }: { v: View; send: Sender; 
         if (sound) playSound("chip");
         send({ type: "PLACE_CASINO_BET", amount: value });
       }}>
-        <label>Dein Einsatz (in M)<input ref={input} type="number" min="0.01" step="0.01" max={Math.min(limit, v.own.cash) / M} required value={amount} placeholder={`0.01 \u2013 ${money(Math.min(limit, v.own.cash))}`} onChange={(event) => setAmount(event.target.value)} /></label>
-        <button className="primary" disabled={!amount || Number(amount) < 0.01 || Math.round(Number(amount) * 100) * minStake > Math.min(limit, v.own.cash)}>Setzen</button>
+        <label>Dein Einsatz (in M)<input ref={input} type="number" min="0.01" step="0.01" max={most / M} required value={amount} placeholder={`0.01 – ${money(most)}`} onChange={(event) => setAmount(event.target.value)} /></label>
+        <div className="bj-chips" role="group" aria-label="Schnellwahl Einsatz">
+          {[1, 5, 10].filter((size) => size * M <= most).map((size) => <button type="button" key={size} onClick={() => setAmount(String(size))}>{size}M</button>)}
+          <button type="button" onClick={() => setAmount(String(Math.floor(most / minStake) / 100))}>Max</button>
+        </div>
+        <button className="primary" disabled={!amount || Number(amount) < 0.01 || Math.round(Number(amount) * 100) * minStake > most}>Setzen</button>
         <button type="button" onClick={() => send({ type: "PLACE_CASINO_BET", amount: null })}>Doch nicht spielen</button>
-        <small role="timer">Noch {Math.ceil(left / 1000)} s \u00b7 {vip ? "VIP-Karte: ohne Limit" : `h\u00f6chstens ${money(limit)} CHF`} \u00b7 jeder Betrag ab 0.01M</small>
+        <small role="timer">Noch {Math.ceil(left / 1000)} s · {vip ? "VIP-Karte: ohne Limit" : `höchstens ${money(limit)} CHF`} · jeder Betrag ab 0.01M</small>
       </form>}
-      {v.phase === "casinoBet" && (myHands.length > 0 || !seats.includes(v.me)) && <p role="status">{myHands.length ? `Dein Einsatz: ${money(myHands[0].hand.stake)} CHF.` : "Du schaust zu."} Die anderen setzen noch \u00b7 {Math.ceil(left / 1000)} s</p>}
+      {v.phase === "casinoBet" && (myHands.length > 0 || !seats.includes(v.me)) && <p role="status">{myHands.length ? `Dein Einsatz: ${money(myHands[0].hand.stake)} CHF.` : "Du schaust zu."} Die anderen setzen noch · {Math.ceil(left / 1000)} s</p>}
       {v.phase === "blackjack" && actor && (actor.id === v.me ? <div className="bj-actions">
         <div className="bj-side">
-          <button className="bj-round double" disabled={!(actor.cards.length === 2 && !actor.doubled && v.own.cash >= actor.stake)} onClick={() => send({ type: "BLACKJACK_DOUBLE" })}><b>2\u00d7</b><small>Verdoppeln</small></button>
-          <button className="bj-round split" disabled={!(actor.cards.length === 2 && !actor.split && actor.cards[0] % 13 === actor.cards[1] % 13 && v.own.cash >= actor.stake)} onClick={() => send({ type: "BLACKJACK_SPLIT" })}><b><ArrowLeftRight size={22} /></b><small>Teilen</small></button>
+          <button className="bj-round double" disabled={!canDouble} title="Verdoppeln (D)" onClick={() => send({ type: "BLACKJACK_DOUBLE" })}><b><Coins size={24} /></b><small>Verdoppeln</small></button>
+          <button className="bj-round split" disabled={!canSplit} title="Teilen (T)" onClick={() => send({ type: "BLACKJACK_SPLIT" })}><b><ArrowLeftRight size={22} /></b><small>Teilen</small></button>
         </div>
         <span className="decision-clock" role="timer"><i style={{ width: `${Math.min(100, (left / decisionMs) * 100)}%` }} />{Math.ceil(left / 1000)} s</span>
         <div className="bj-side">
-          <button className="bj-round stand" onClick={() => send({ type: "BLACKJACK_STAND" })}><b><Hand size={24} /></b><small>Bleiben</small></button>
-          <button className="bj-round hit" onClick={() => (score(actor.cards) >= 19 ? setConfirmHit(true) : send({ type: "BLACKJACK_HIT" }))}><b><Plus size={26} /></b><small>Karte ziehen</small></button>
+          <button className="bj-round stand" title="Bleiben (S)" onClick={() => send({ type: "BLACKJACK_STAND" })}><b><Hand size={24} /></b><small>Bleiben</small></button>
+          <button className="bj-round hit" title="Karte ziehen (H)" onClick={() => (score(actor.cards) >= 19 ? setConfirmHit(true) : send({ type: "BLACKJACK_HIT" }))}><b><Plus size={26} /></b><small>Karte ziehen</small></button>
         </div>
-      </div> : <p role="status">{v.players.find((person) => person.id === actor.id)?.name} entscheidet \u00b7 {Math.ceil(left / 1000)} s</p>)}
-      {v.phase === "casinoSettle" && <p role="status">Der Dealer deckt auf und rechnet von rechts nach links ab.</p>}
+      </div> : <p role="status">{v.players.find((person) => person.id === actor.id)?.name} entscheidet · {Math.ceil(left / 1000)} s</p>)}
+      {v.phase === "casinoSettle" && <p role="status">{settle > now ? "Die letzten Karten werden ausgeteilt …" : "Der Dealer deckt auf und rechnet von rechts nach links ab. Gebucht wird erst nach der Bekanntgabe."}</p>}
     </footer>
     {confirmHit && actor && <div className="bj-confirm" role="alertdialog" aria-label="Wirklich ziehen?">
       <p>Du hast {score(actor.cards)} Punkte. Willst du wirklich noch eine Karte ziehen?</p>

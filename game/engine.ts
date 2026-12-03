@@ -245,6 +245,14 @@ function closeCasino(s: Game, now: number, text: string) {
   log(s, now, "Casino", text);
   manage(s, now);
 }
+/** Bucht Gewinne und Verluste erst, wenn der Tisch alle Ergebnisse gezeigt hat. */
+function payOut(s: Game, now: number) {
+  for (const hand of s.result?.hands ?? []) {
+    const person = s.players.find((p) => p.id === hand.id)!, stake = hand.stake ?? 0;
+    if (hand.net) book(person, hand.net, hand.net > 0 ? `Blackjack: Gewinn (Einsatz ${money(stake)})` : `Blackjack: Verlust (Einsatz ${money(stake)})`, now);
+    log(s, now, "Casino", hand.net > 0 ? `${person.name} gewinnt im Casino ${money(hand.net)} CHF.` : hand.net < 0 ? `${person.name} verliert im Casino ${money(-hand.net)} CHF.` : `${person.name} spielt im Casino unentschieden.`);
+  }
+}
 function travel(s: Game, distance: number, bonus: boolean, now: number, depth=0, imprisoned=false, transfer=false) {
   const p = current(s);
   const target=imprisoned ? 10 : (p.pos+distance+40)%40;
@@ -466,17 +474,14 @@ function casinoNext(s: Game, now: number, lead = 0) {
     hands: table.hands.map((hand) => {
       const paid = payout(hand, table.dealer);
       const net = paid - hand.own;
-      const person = s.players.find((p) => p.id === hand.id)!;
-      if (paid)
-        book(person, paid, `Blackjack: ${money(hand.own)} eingesetzt, ${money(paid)} zurück`, now);
       s.stats.casino = Math.max(s.stats.casino, net);
-      log(s, now, "Casino", net > 0 ? `${person.name} gewinnt im Casino ${money(net)} CHF.` : net < 0 ? `${person.name} verliert im Casino ${money(-net)} CHF.` : `${person.name} spielt im Casino unentschieden.`);
       return { id: hand.id, cards: hand.cards, paid, net, stake: hand.own };
     }),
   };
-  table.settledAt = now;
+  // Das Aufdecken beginnt erst, wenn alle Startkarten ausgeteilt sind (wichtig bei Dealer-Blackjack).
+  table.settledAt = Math.max(now, (table.dealtAt ?? now) + (table.hands.length * 2 + 2) * dealStep + 400);
   phase(s, "casinoSettle", now, 0);
-  s.deadline = now + settleTime(table);
+  s.deadline = table.settledAt + settleTime(table);
 }
 function beginDeal(s: Game, now: number, rng: Random) {
   const table = s.casino!;
@@ -608,7 +613,10 @@ export function tick(source: Game, now: number, rng: Random = secure): Game {
   } else if (s.phase === "casinoInvite") casinoJoinStage(s, now);
   else if (s.phase === "casinoJoin") casinoBetStage(s, now);
   else if (s.phase === "casinoBet") beginDeal(s, now, rng);
-  else if (s.phase === "casinoSettle") closeCasino(s, now, "Blackjack abgerechnet.");
+  else if (s.phase === "casinoSettle") {
+    payOut(s, now);
+    closeCasino(s, now, "Blackjack abgerechnet.");
+  }
   else {
     const cmd: Command =
       s.phase === "roll"
@@ -1008,7 +1016,6 @@ export function apply(
         table.seats = table.seats.filter((seat) => seat !== id);
       } else {
         joinCasino(table, id, cmd.amount, balance(s, id));
-        book(p, -cmd.amount, "Casino-Einsatz", now);
         if (cmd.amount > normalLimit(table, id) && p.cards.includes("C24")) {
           discard(s, p, "C24");
           log(s, now, "Casino", `${p.name} setzt mit der VIP-Karte ${money(cmd.amount)}`);
@@ -1027,14 +1034,12 @@ export function apply(
       insist(hand.id === id && !hand.done, "Nicht an der Reihe");
       if (cmd.type === "BLACKJACK_SPLIT") {
         insist(canSplit(hand, balance(s, id)), "Teilen nicht möglich");
-        book(p, -hand.own, "Casino: Hand geteilt", now);
         splitHand(table, table.cursor);
         casinoNext(s, now, 2 * 1100);
         break;
       }
       if (cmd.type === "BLACKJACK_DOUBLE") {
         insist(canDouble(hand, balance(s, id)), "Verdoppeln nicht möglich");
-        book(p, -hand.own, "Casino: Einsatz verdoppelt", now);
         hand.own *= 2;
         hand.doubled = true;
         hand.cards.push(table.shoe.pop()!);
@@ -1087,14 +1092,6 @@ export function apply(
           : voters.length)
       ) {
         if (cmd.issue === "quit") {
-          if (!s.casino?.settledAt)
-            for (const hand of s.casino?.hands ?? [])
-            book(
-              s.players.find((other) => other.id === hand.id)!,
-              hand.own,
-              "Abbruch: eigener Einsatz zurück",
-              now,
-            );
           s.casino = null;
           s.auction = null;
           s.debt = null;
