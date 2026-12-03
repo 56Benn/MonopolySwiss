@@ -14,13 +14,14 @@ import { project } from "../game/view.ts";
 import { advance, actor } from "../game/scheduler.ts";
 import { secure } from "../game/casino.ts";
 import type { Game } from "../game/model.ts";
-import { envelope } from "./protocol.ts";
+import { electHost } from "../game/host.ts";
+import { advanceStock, leaveStockRound, nextStockWake, restoreStockRoom, seat, stockAction, stockRoom, stockView, type LegacyQuote, type SavedStockRoom, type StockRoom } from "../game/stock/market.ts";
+import { envelope, stockEnvelope } from "./protocol.ts";
 interface Env {
   ROOMS: DurableObjectNamespace<MarketRoom>;
   ASSETS: Fetcher;
 }
-type Stored = {
-  s: Game;
+type Common = {
   sessions: Record<string, string>;
   seen: Record<string, string[]>;
   last: number;
@@ -28,6 +29,8 @@ type Stored = {
   finished?: number;
   rates: Record<string, { time: number; count: number }>;
 };
+type Stored<S = StockRoom> = Common & ({ kind?: "monopoly"; s: Game } | { kind: "stock"; s: S });
+const viewFor = (data: Stored, id: string) => data.kind === "stock" ? stockView(data.s, id) : project(data.s, id);
 type Presence = { device: "mobile" | "desktop"; battery: number | null; charging: boolean | null; rtt: number | null; activity: "trade" | null };
 type Attachment = {
   id: string;
@@ -111,6 +114,12 @@ export default {
       const raw = await req.text();
       if (raw.length > 10240) return fail(413);
       const body = JSON.parse(raw);
+      if (body.kind !== undefined && body.kind !== "stock" && body.kind !== "monopoly") return fail();
+      if (url.pathname === "/api/leave") {
+        if (!existing || !codePattern.test(body.code) || typeof body.game !== "string") return fail(403);
+        const left = await env.ROOMS.getByName(`room:${body.code}`).leave(identity, body.game);
+        return left ? Response.json({ left }, { headers }) : fail(403);
+      }
       if (body.photo !== undefined && !validPortrait(body.photo)) return fail();
       if (!["/api/create", "/api/join", "/api/resume"].includes(url.pathname))
         return fail(404);
@@ -119,9 +128,9 @@ export default {
         (typeof body.name !== "string" ||
           !body.name.trim() ||
           body.name.trim().length > 22 ||
-          !Number.isInteger(body.token) ||
+          (body.kind !== "stock" && (!Number.isInteger(body.token) ||
           body.token < 0 ||
-          body.token > 5)
+          body.token > 5)))
       )
         return fail();
       const create = url.pathname === "/api/create";
@@ -136,6 +145,7 @@ export default {
           body.token,
           url.pathname === "/api/resume" ? String(body.game) : "",
           body.photo,
+          body.kind ?? "monopoly",
         );
         if (result === "collision") continue;
         if (!result) return fail(403);
@@ -148,7 +158,20 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 export class MarketRoom extends DurableObject<Env> {
-  private async load(){const data=await this.ctx.storage.get<Stored>("room");if(data)migrateBoard(data.s);return data;}
+  private async load(): Promise<Stored | undefined> {
+    const data = await this.ctx.storage.get<Stored<SavedStockRoom>>("room");
+    if (data?.kind === "stock") {
+      if (!("rounds" in data.s)) {
+        const keys = ["books-a", "books-b"];
+        const parts = data.s.market && "books" in data.s.market ? await this.ctx.storage.get<LegacyQuote[]>(keys) : null;
+        const converted = { ...data, s: restoreStockRoom(data.s, parts ? keys.flatMap((k) => parts.get(k) ?? []) : undefined) };
+        await this.ctx.storage.transaction(async (tx) => { await tx.put("room", converted); await tx.delete(keys); });
+        return converted;
+      }
+      return { ...data, s: data.s };
+    } else if (data) migrateBoard(data.s);
+    return data;
+  }
   private transaction<T>(work: () => Promise<T>) {
     return this.ctx.blockConcurrencyWhile(work);
   }
@@ -167,7 +190,22 @@ export class MarketRoom extends DurableObject<Env> {
       return true;
     });
   }
-  private async save(data: Stored, now: number) {
+  private async save(data: Stored, now: number, receipt?: string) {
+    const oldHost = data.s.host;
+    electHost(data.s);
+    if (oldHost !== data.s.host) data.s.version++;
+    if (data.kind === "stock") {
+      const s = data.s;
+      if (s.phase === "over") data.finished ??= now;
+      else delete data.finished;
+      const alarm = nextStockWake(s) ?? (data.finished ?? data.last) + 24 * 3600000;
+      await this.ctx.storage.transaction(async (tx) => {
+        await tx.put("room", data);
+        if (receipt) await tx.put(receipt, true);
+        await tx.setAlarm(Math.max(now + 1, alarm));
+      });
+      return;
+    }
     const s = data.s;
     if (s.phase === "over") data.finished ??= now;
     const bot = !s.paused && actor(s, now);
@@ -202,13 +240,18 @@ export class MarketRoom extends DurableObject<Env> {
     token: number,
     game: string,
     photo?: string,
+    kind: "monopoly" | "stock" = "monopoly",
   ) {
     return this.transaction(async () => {
       let data = await this.load();
       if (data && create) return "collision";
       if (!data && !create) return null;
       const now = Date.now();
-      if (!data) {
+      if (data && kind !== (data.kind ?? "monopoly")) return null;
+      if (!data && kind === "stock") {
+        const host = { ...seat(crypto.randomUUID(), name), online: false, away: now };
+        data = { kind, s: stockRoom(host, code), sessions: { [session]: host.id }, seen: {}, last: now, botAt: 0, rates: {} };
+      } else if (!data) {
         const host = player(crypto.randomUUID(), name, token);
         host.photo = photo;
         host.online = false;
@@ -222,7 +265,11 @@ export class MarketRoom extends DurableObject<Env> {
           rates: {},
         };
       } else if (game && game !== data.s.id) return null;
-      else if (!data.sessions[session]) {
+      else if (!data.sessions[session] && data.kind === "stock") {
+        if (game || data.s.phase !== "lobby" || data.s.players.length >= 6) return null;
+        const guest = { ...seat(crypto.randomUUID(), name), online: false, away: now };
+        data.s.players.push(guest); data.sessions[session] = guest.id; data.s.version++;
+      } else if (!data.sessions[session] && data.kind !== "stock") {
         if (
           game ||
           data.s.locked ||
@@ -247,7 +294,33 @@ export class MarketRoom extends DurableObject<Env> {
       data.last = now;
       await this.save(data, now);
       this.broadcast(data);
-      return { code, game: data.s.id, me };
+      return { code, game: data.s.id, me, kind: data.kind ?? "monopoly" };
+    });
+  }
+  async leave(session: string, game: string) {
+    return this.transaction(async () => {
+      const data = await this.load();
+      if (!data || data.s.id !== game) return false;
+      const id = data.sessions[session], p = data.s.players.find((other) => other.id === id);
+      if (!p) return false;
+      const now = Date.now();
+      if (data.kind === "stock") advanceStock(data.s, now);
+      p.online = false; p.away = now;
+      if (data.s.phase === "lobby") {
+        data.s.players.splice(data.s.players.findIndex((other) => other.id === id), 1);
+        if (data.kind !== "stock") data.s.players.forEach((other) => { if (!other.bot) other.ready = false; });
+        delete data.sessions[session];
+      } else if (data.kind === "stock" && data.s.phase !== "over") {
+        leaveStockRound(data.s, id, now); delete data.sessions[session];
+      }
+      for (const ws of this.ctx.getWebSockets())
+        if ((ws.deserializeAttachment() as Attachment).id === id) ws.close(1000, "Spiel verlassen");
+      if (!data.s.players.some((other) => !("bot" in other && other.bot) && !other.out) && (data.s.phase === "lobby" || data.kind === "stock")) {
+        await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll();
+      } else {
+        data.last = now; data.s.version++; await this.save(data, now); this.broadcast(data);
+      }
+      return true;
     });
   }
   async fetch(req: Request) {
@@ -267,10 +340,9 @@ export class MarketRoom extends DurableObject<Env> {
       pair[1].serializeAttachment({ id: p.id, game: data.s.id });
       p.online = true;
       p.away = 0;
-      if (!data.s.players.find((other) => other.id === data.s.host)?.online)
-        data.s.host = p.id;
       const now = Date.now();
-      if (data.s.resumeAt) {
+      if (data.kind === "stock") advanceStock(data.s, now);
+      else if (data.s.resumeAt) {
         resume(data.s, now);
       }
       data.last = now;
@@ -292,7 +364,7 @@ export class MarketRoom extends DurableObject<Env> {
         }
         socket.send(
           JSON.stringify({
-            view: project(data.s, att.id),
+            view: viewFor(data, att.id),
             serverTime: Date.now(),
           }),
         );
@@ -338,6 +410,21 @@ export class MarketRoom extends DurableObject<Env> {
         }
         const data = await this.load();
         if (!data || data.s.id !== att.game) throw Error("Raum geschlossen");
+        if (!Object.values(data.sessions).includes(att.id)) throw Error("Platz nicht mehr verfügbar.");
+        if (data.kind === "stock") {
+          const packet = stockEnvelope.safeParse(raw);
+          if (!packet.success) throw Error("Ungültige Börsenaktion.");
+          const { actionId, cmd, epoch } = packet.data, key = `stock-action:${att.id}:${actionId}`;
+          if (advanceStock(data.s, now)) { await this.save(data, now); this.broadcast(data); }
+          if (await this.ctx.storage.get(key)) { socket.send(JSON.stringify({ ack: actionId })); return; }
+          if (epoch !== data.s.epoch) throw Error("Die Handelsphase hat gewechselt. Bitte erneut prüfen.");
+          stockAction(data.s, att.id, cmd, now); data.last = now;
+          if (cmd.type === "REPLAY")
+            data.sessions = Object.fromEntries(Object.entries(data.sessions).filter(([, seat]) => data.s.players.some((p) => p.id === seat)));
+          await this.save(data, now, key); this.broadcast(data);
+          socket.send(JSON.stringify({ ack: actionId }));
+          return;
+        }
         const packet = envelope.safeParse(raw);
         if (!packet.success) throw Error("Ungültige Spielabsicht");
         const { actionId, epoch, version, cmd } = packet.data;
@@ -413,10 +500,6 @@ export class MarketRoom extends DurableObject<Env> {
       const now = Date.now();
       p.online = false;
       p.away = now;
-      if (data.s.host === p.id)
-        data.s.host =
-          data.s.players.find((other) => other.online && !other.bot)?.id ??
-          p.id;
       data.last = now;
       await this.save(data, now);
       this.broadcast(data);
@@ -433,21 +516,28 @@ export class MarketRoom extends DurableObject<Env> {
         await this.ctx.storage.deleteAll();
         return;
       }
-      const now = Date.now(),
-        s = data.s;
+      const now = Date.now();
       const connected = new Set(
         this.ctx
           .getWebSockets()
           .filter((ws) => ws.readyState === 1)
           .map((ws) => (ws.deserializeAttachment() as Attachment).id),
       );
-      for (const person of s.players) {
-        if (!person.bot && person.online && !connected.has(person.id)) {
+      for (const person of data.s.players) {
+        if (!("bot" in person && person.bot) && person.online && !connected.has(person.id)) {
           person.online = false;
           person.away = now;
           data.last = now;
         }
       }
+      if (data.kind === "stock") {
+        if (["lobby", "over"].includes(data.s.phase) && now >= (data.finished ?? data.last) + 24 * 3600000) {
+          for (const ws of this.ctx.getWebSockets()) ws.close(1001, "Raum beendet");
+          await this.ctx.storage.deleteAll(); return;
+        }
+        advanceStock(data.s, now); await this.save(data, now); this.broadcast(data); return;
+      }
+      const s = data.s;
       const live = s.players.some((p) => !p.bot && p.online);
       if (
         (s.phase === "over" || !live) &&

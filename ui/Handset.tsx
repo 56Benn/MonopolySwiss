@@ -151,12 +151,13 @@ function TurnActions({ v, send, trip, pay, home, toCasino, status }: { v: View; 
   const p = v.players[v.turn], me = v.players.find((other) => other.id === v.me)!, active = p.id === v.me;
   const [bid, setBid] = useState("");
   const button = (text: string, cmd: Parameters<Sender>[0], disabled = false, primary = false) => <button className={primary ? "primary wide" : "wide"} disabled={disabled} onClick={() => send(cmd)}>{text}</button>;
+  if (me.out && v.phase !== "over") return <><p className="turn-note">Du bist ausgeschieden. Du kannst zuschauen oder den Tisch verlassen.</p><button className="primary wide" onClick={home}>Spiel verlassen</button></>;
   if (v.tradeUntil) return <p role="status" className="turn-note">Handelsentscheidung ausstehend. Danach geht der Zug weiter.</p>;
   if (v.paused) return <>{<p className="turn-note"><Pause size={15} /> Die Partie ist pausiert.</p>}{button("Partie fortsetzen", { type: "RESUME" }, false, true)}</>;
   if (v.phase === "over") return <div className="game-result">
     <h3>{v.winners.length ? `Sieg: ${v.winners.map((id) => v.players.find((other) => other.id === id)?.name).join(" & ")}` : "Unentschieden"}</h3>
     <p>Grösster Deal: {money(v.stats?.deal ?? 0)} CHF · Grösster Casino-Gewinn: {money(v.stats?.casino ?? 0)} CHF</p>
-    <button className="primary wide" onClick={home}>Zur Startansicht</button>
+    <button className="primary wide" onClick={home}>{me.out ? "Spiel verlassen" : "Zur Spielauswahl"}</button>
   </div>;
   if (v.casino) return <><p className="turn-note"><Spade size={15} /> Casino-Runde läuft.</p><button className="wide" onClick={toCasino}>Zum Casino</button></>;
   if (trip.moving) return <p className="turn-note" role="status">{trip.rolling ? "Die Würfel rollen …" : `${p.name} fährt über das Brett.`}</p>;
@@ -232,7 +233,7 @@ function Seats({ v, presence, tradeWith }: { v: View; presence: Record<string, P
       return <div key={person.id} className="seat-row" data-current={v.players[v.turn].id === person.id} data-out={person.out} style={{ borderLeftColor: tokenColors[person.token] }}>
         <Avatar token={person.token} photo={person.photo} />
         <div className="seat-main">
-          <strong>{person.name}{person.id === v.me ? " · Du" : ""}</strong>
+          <strong>{person.name}{person.id === v.me ? " · Du" : ""}{person.id === v.host ? " · Host" : ""}</strong>
           <small>{person.out ? "Ausgeschieden" : `${person.cash === undefined ? "Konto verborgen" : `${money(person.cash)} CHF`} · ${person.propertyCount} ${person.propertyCount === 1 ? "Firma" : "Firmen"}`}{person.jail > 0 && !person.out ? " · Gefängnis" : ""}</small>
         </div>
         <DeviceStatus person={person} presence={presence[person.id]} />

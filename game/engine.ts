@@ -2,6 +2,7 @@ import { board, M, money, rate, recoveryBonus, startBonus, taxes } from "./board
 import { card, cashEffect, couponCap, gamble, insuranceCap } from "./cards.ts";
 import { cardLinger, diceText, revealMs, rollDistance, travelTime } from "./dice.ts";
 import { phraseText, type PhraseKind } from "./phrases.ts";
+import { electHost } from "./host.ts";
 import {
   secure,
   shuffle,
@@ -528,6 +529,7 @@ function settleDebt(s: Game, now: number, rng: Random) {
   p.cards = [];
   book(p, -p.cash, "Konkurs", now);
   p.out = true;
+  electHost(s);
   for (const id of tiles) {
     s.assets[id].owner = target?.id ?? null;
     if (!target) s.assets[id].loan = 0;
@@ -554,6 +556,7 @@ function resign(s: Game, p: Player, now: number, rng: Random) {
   p.cards = [];
   if (p.cash) book(p, -p.cash, "Aufgabe", now);
   p.out = true;
+  electHost(s);
   s.trades.forEach((trade) => {
     if (trade.status === "Offen" && (trade.from === p.id || trade.to === p.id)) trade.status = "Abgelaufen";
   });

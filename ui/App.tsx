@@ -246,7 +246,7 @@ export function App() {
   };
   useEffect(() => {
     const saved = localStorage.getItem("sm-mode");
-    if (initialCode && initialCode !== JSON.parse(localStorage.getItem("sm-online") ?? "{}").code) {
+    if (initialCode && (saved !== "online" || initialCode !== JSON.parse(localStorage.getItem("sm-online") ?? "{}").code)) {
       setMode("join");
       setModal("entry");
     } else if (saved) void start(saved === "local" ? "local" : "resume", localStorage.getItem("sm-name") ?? "Gast", 0, "", true);
@@ -292,17 +292,12 @@ export function App() {
     localStorage.setItem("sm-muted", JSON.stringify(updated));
   };
   const leave = async () => {
-    channel.current?.close();
-    channel.current = null;
-    await forget();
-    setView(null);
-    setModal("");
-    setStatus("Bereit");
-    setLink({ state: "online", attempt: 0, retryAt: 0 });
-    setPresence({});
-    setDraft(emptyDraft());
-    changeTab("Tisch");
-    history.replaceState(null, "", location.pathname);
+    try {
+      await channel.current?.leave?.();
+      channel.current?.close(); channel.current = null;
+      await forget();
+      location.assign(location.pathname);
+    } catch (e) { notice(e instanceof Error ? e.message : "Verlassen fehlgeschlagen."); }
   };
   const lastDecision = useRef("");
   useEffect(() => {
@@ -498,8 +493,8 @@ export function App() {
   );
   const phone = !v ? <>
     <div className="device-status" aria-hidden="true"><span>SM MOBILE</span><i /><span /></div>
-    <header className="device-heading"><h2>Swiss Market</h2></header>
-    <div className="device-screen pregame"><Welcome choose={go} rules={() => setModal("rules")} />{menu}</div>
+    <header className="device-heading"><h2>Monopoly</h2></header>
+    <div className="device-screen pregame"><Welcome choose={go} rules={() => setModal("rules")} /><a className="game-back" href="./">Zur Spielauswahl</a>{menu}</div>
   </> : v.phase === "lobby" ? <>
     <div className="device-status" aria-hidden="true"><span>SM MOBILE</span><i /><span /></div>
     <header className="device-heading"><h2>Lobby</h2></header>
@@ -540,7 +535,7 @@ export function App() {
       <div className="game-view" inert={blocked || offline}>
         <section className={`table-area ${isCasino ? "casino-area" : ""}`} aria-label="Interaktiver Spieltisch">
           <div className="surface-top">
-            <div className="brand"><Mark /><div>SWISS MARKET<small>HELVETIC BOARD CLUB</small></div></div>
+            <div className="brand"><Mark /><div>SPIELDECK<small>MONOPOLY · SWISS MARKET</small></div></div>
             <h1 className="sr-only">{isCasino ? "Das Casino." : "Der Spieltisch."}</h1>
             <div className="table-tag"><span className="dot" />{v && v.phase !== "lobby" ? `RUNDE ${String(v.round).padStart(2, "0")}` : "TISCH 01"}<i /> {isCasino ? "BLACKJACK" : v && v.phase !== "lobby" && v.phase !== "over" ? activityText(v, presence) : phase.toUpperCase()}</div>
           </div>

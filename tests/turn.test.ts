@@ -257,6 +257,7 @@ test("Pflichtzahlung wartet auf Bestätigung; Aufgabe gibt Besitz an die Bank", 
   game.assets[3].loan = 10 * M;
   const after = apply(game, "a", { type: "RESIGN" }, 5);
   assert.equal(after.players[0].out, true);
+  assert.equal(after.host, "b");
   assert.equal(after.assets[3].owner, null);
   assert.equal(after.assets[3].loan, 0);
   assert.equal(after.players[after.turn].id, "b");

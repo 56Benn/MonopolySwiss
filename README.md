@@ -1,6 +1,6 @@
-# SWISS MARKET
+# Spieldeck
 
-Schweizer Wirtschaftsspiel für 2–6 Plätze mit echten privaten Online-Räumen oder lokalem Spiel gegen Bots. 40 Felder, 22 Branchenfirmen, vier Flughäfen, zwei VC-Projekte und zwei Kartendecks mit je 24 Karten. Die internationale Schlussreihe ist beabsichtigt. Alle Preise und Casino-Einsätze sind fiktives Spielgeld.
+Spielauswahl für lokale und private Online-Partien ohne Anmeldung. **Monopoly** öffnet den bisherigen Schweizer Spieltisch für 2–6 Plätze. Im **Stock Market Simulator** setzen alle auf steigende oder fallende Kurse derselben acht internationalen Firmen. Sämtliche Preise, Anlagen und Einsätze sind fiktives Spielgeld.
 
 ## Starten
 
@@ -17,9 +17,22 @@ Voraussetzung: Node.js 24 LTS und npm. Auf einem neuen Rechner zuerst `npm ci` a
 | Browserabnahme inkl. eigenem lokalem Worker, falls keiner läuft | `npm run test:browser` |
 | Cloud-Konfiguration prüfen, **nicht** veröffentlichen | `npm run build`, danach `npx wrangler deploy --dry-run` |
 
-Vite: normalerweise `http://localhost:5173`. Vollständige lokale Auslieferung: `http://127.0.0.1:8787`. Offline-Spiel braucht weder Anmeldung noch Worker: **Lokal gegen Bots** wählen, Gastname und Figur wählen, bereit melden und starten. Das Neuladen stellt den Spielstand aus IndexedDB wieder her. Auch ein gewöhnlicher statischer Hoster kann das gebaute Verzeichnis `dist/` ausliefern; dort funktionieren nur lokale Partien, keine simulierten Online-Lobbys. Für Online-Entwicklung mit Hot Reload den Worker parallel auf Port 8787 laufen lassen.
+Vite: normalerweise `http://localhost:5173`. Vollständige lokale Auslieferung: `http://127.0.0.1:8787`. Offline-Spiel braucht weder Anmeldung noch Worker: **Monopoly → Lokal gegen Bots** wählen, Gastname und Figur wählen, bereit melden und starten. Das Neuladen stellt den Spielstand aus IndexedDB wieder her. Auch ein gewöhnlicher statischer Hoster kann das gebaute Verzeichnis `dist/` ausliefern; dort funktionieren nur lokale Partien, keine simulierten Online-Lobbys. Für Online-Entwicklung mit Hot Reload den Worker parallel auf Port 8787 laufen lassen.
 
 Für eine private Online-Partie **Lobby erstellen**, Einladungslink kopieren und eine freie Figur wählen. Zwei unabhängige Gäste auf demselben Rechner benötigen getrennte Browserprofile oder einen privaten Browserkontext. Zwei Tabs desselben Profils sind absichtlich derselbe Gast. Ein sechsstelliger Code, auch mit führender Null, ist keine Identität. Löschen der Sitzungscookies verliert den Zugriff auf den belegten Platz. Eine Loopback-Adresse ist nicht aus dem Internet erreichbar.
+
+Alte Links `/?raum=012345` und Spielstände ohne Typ öffnen weiterhin Monopoly. Börseneinladungen enthalten zusätzlich `spiel=boerse`. Der Host ist in der Lobby und während der Partie gekennzeichnet. Bei Verbindungsverlust oder Ausscheiden übernimmt ein anderer verbundener, nicht ausgeschiedener Mensch; ein zurückkehrender Gast verdrängt ihn nicht. Wer bei Monopoly ausgeschieden ist, kann zuschauen oder über **Spiel verlassen** direkt zur Auswahl zurückkehren.
+
+## Stock Market Simulator
+
+**Stock Market Simulator → Solo spielen** (oder **Lobby erstellen / Lobby beitreten**) → Gastname wählen. Der Host wählt **jede Rundenzahl von 5 bis 50** (Standard: 8). Alle starten mit CHF 10’000. Solo lässt sich jede Phase pausieren und später fortsetzen. Die beiden Spiele merken sich ihre Partien getrennt. Online warten die Kurse nicht auf eine Wiederverbindung.
+
+- **Rundenablauf:** Auf drei Kursschritte zum Beobachten folgt die erste Einsatzphase. Die Kurse stehen **25 Sekunden** still. Firma auswählen, CHF-Einsatz eingeben und **↑ Steigt** oder **↓ Fällt** drücken; mehrere Positionen sind möglich. **Weiter** schliesst den eigenen Entscheid ab, **Passen** überspringt die Investition. Sobald alle verbleibenden Plätze bereit sind oder die Frist abläuft, folgen **fünf Kursschritte im Abstand von zwei Sekunden**. Auch ein leerer Markt bewegt sich. Anschliessend wird abgerechnet und die nächste Runde beginnt bei den erreichten Kursen.
+- **Graph:** Die ausgewählte Firma ist hervorgehoben, die anderen sieben Linien bleiben sichtbar. «Letzte 30 s» zeigt die jüngsten Kursbewegungen ohne Einsatzpausen; «Gesamter Verlauf» zeigt die ganze Partie. In beiden Ansichten sind Prozentwerte immer relativ zum Spielstart, nicht zum linken Rand des Ausschnitts.
+- **Kurse:** Normale Zufallsschritte bewegen eine Firma um bis zu ±4 %. Rund 8 % der Schritte sind Sprünge oder Rückgänge von 10–19 %, rund 10 % haben keine Zufallsbewegung. Der neue Nettoeinsatz kommt einmalig hinzu: CHF 2’000 auf «Steigt» minus CHF 500 auf «Fällt» ergeben beim ersten Schritt +2,5 Prozentpunkte zusätzlich zum Zufall. Aufteilen ändert nichts; gleiche Beträge in beide Richtungen heben sich auf. Solo und der Online-Server verwenden [dieselbe Berechnung](./game/stock/market.ts).
+- **Auscashen:** CHF 100 auf «Fällt» ergeben bei −4 % seit Einstieg CHF 120, bei +4 % CHF 80 (Faktor 5). Bei null ist nur dieser Einsatz verloren. Während der Kursbewegung ist ein früher Einzel-Cashout möglich. **Am Ende jeder Runde** werden alle restlichen Positionen zum letzten angezeigten Kurs automatisch ausgezahlt. Das Geld ist in der nächsten Runde frei, kein Einsatz wird übertragen. Nach der gewählten Rundenzahl erscheint die Schlussrangliste; gleiches Endvermögen teilt sich den Rang.
+
+Beim ersten Öffnen einer alten Zeitpartie werden bisherige Positionen zum gespeicherten Kurs ausgezahlt. Laufende Partien wechseln im selben Raum in die erste Einsatzphase, abgeschlossene Partien behalten ihr Ergebnis.
 
 ## Aufbau
 
@@ -52,6 +65,8 @@ Bei verborgenen Kontoständen fehlen fremde Guthaben und Vermögensverläufe im 
 1. Ein Cloudflare-Konto auf **Workers Free** verwenden. Manuelle Anmeldung einmal über `npx wrangler login` im eigenen Browser. Keine Schlüssel in das Projekt schreiben.
 2. `npm run build` und `npx wrangler deploy --dry-run` prüfen. Die Konfiguration enthält `new_sqlite_classes`, `ROOMS` und `ASSETS`; keine kostenpflichtige Datenbank, externe API oder dauerhaft laufender Server ist nötig.
 3. Erst bei gewollter Veröffentlichung `npm run deploy` ausführen. Die von Wrangler ausgegebene HTTPS-Adresse für Einladungen verwenden. Lokal wurde kein Cloud-Deployment ausgelöst.
+
+**Kurzer, spielneutraler Einstieg ohne Domainkauf:** [Die optionale Alias-Konfiguration](./wrangler.spieldeck.jsonc) verwendet `https://spieldeck.<deine-workers-subdomain>.workers.dev`. Der Name muss nur im eigenen Workers-Konto frei sein. Vor Veröffentlichung im Dashboard prüfen, dass `spieldeck` nicht bereits einem anderen Projekt gehört. Erst den bisherigen Worker mit `npm run deploy` aktualisieren, dann den Alias mit `npm run deploy:alias` veröffentlichen. Das Service Binding leitet auch WebSockets an denselben Worker weiter: keine zweite Datenbank, kein Umzug der Räume. Bestehende Einladungen und Gastsitzungen funktionieren weiterhin unter ihrer bisherigen Adresse. Cookies und lokale Spielstände sind je Browser-Origin getrennt: eine laufende Partie auf der Adresse fortsetzen, auf der man beigetreten ist. Verfügbarkeit und Live-Adresse sind erst nach Veröffentlichung im eigenen Konto bestätigt. Der zusätzliche Worker unterliegt denselben Free-Kontingenten.
 
 Stand der geprüften Angaben: **19.11.2026**. [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) umfasst 100'000 dynamische Requests pro Tag und 10 ms CPU pro Aufruf. [SQLite Durable Objects Free](https://developers.cloudflare.com/durable-objects/platform/pricing/) umfasst 100'000 Requests und 13'000 GB-s pro Tag; 5 Mio. gelesene und 100'000 geschriebene Zeilen pro Tag, 5 GB Gesamtspeicher. Ein Alarm-Setzen zählt als Schreibvorgang. Worker- und DO-Kontingente sind getrennt. Direkt ausgelieferte [Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) sind kostenlos; hier läuft nur `/api/*` immer über den Worker.
 

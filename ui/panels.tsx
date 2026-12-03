@@ -543,7 +543,7 @@ export function Lobby({
               {p.bot
                 ? `Bot · ${p.bot}`
                 : p.id === v.host
-                  ? "Spielleitung"
+                  ? "Host · Spielleitung"
                   : "Gast"}{" "}
               · {p.ready ? "Bereit" : "Nicht bereit"}
             </small>

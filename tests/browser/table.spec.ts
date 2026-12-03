@@ -60,6 +60,7 @@ for (const [width, height] of [[1440, 940], [390, 844]]) test(`Startansicht ${wi
   await page.goto("/");
   await page.evaluate(() => localStorage.setItem("sm-board-style", "photos"));
   await page.reload();
+  await page.getByRole("link", { name: "Monopoly", exact: true }).click();
   await expect(page.locator(".desk-sidebar")).toHaveCount(0);
   await expect(phone(page).getByRole("button", { name: "Lokal gegen Bots" })).toBeVisible();
   const board = (await page.locator(".table-stage").boundingBox())!, device = (await page.locator(".device-frame").boundingBox())!;
@@ -310,7 +311,7 @@ test("Bus: Ziele markiert, Klick auf ein markiertes Feld fährt dorthin", async 
 });
 
 test("Lobby zeigt alle Regeln inklusive Bauregeln", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?spiel=monopoly");
   await phone(page).getByRole("button", { name: "Lokal gegen Bots" }).click();
   await page.getByLabel("Gastname").fill("Nora");
   await page.getByRole("button", { name: "Lokalen Tisch öffnen" }).click();
@@ -326,7 +327,7 @@ test("Lobby zeigt alle Regeln inklusive Bauregeln", async ({ page }) => {
 });
 
 test("Online: Verbindungsabbruch zeigt Overlay, sperrt Eingaben und verschwindet nach Wiederverbindung", async ({ page }, info) => {
-  await page.goto("/");
+  await page.goto("/?spiel=monopoly");
   await phone(page).getByRole("button", { name: "Lobby erstellen", exact: true }).click();
   await page.getByLabel("Gastname").fill("Anna");
   await page.getByRole("button", { name: "Lobby eröffnen" }).click();
@@ -450,7 +451,7 @@ test("Figurenfoto: Kamera auslösen oder beim Zuklappen freigeben", async ({ pag
       return feed;
     } });
   });
-  await page.goto("/");
+  await page.goto("/?spiel=monopoly");
   await page.getByRole("button", { name: "Lokal gegen Bots" }).click();
   const picker = page.getByText("Figurenkopf mit eigenem Foto");
   await picker.click();
@@ -469,7 +470,7 @@ test("Figurenfoto: Kamera auslösen oder beim Zuklappen freigeben", async ({ pag
 
 test("Tischtour: Ziele im neuen Aufbau und höchstens drei Minuten", async ({ page }) => {
   await page.clock.install();
-  await page.goto("/");
+  await page.goto("/?spiel=monopoly");
   const hand = phone(page), dialog = page.getByRole("dialog", { name: "Tischtour" });
   await hand.getByRole("button", { name: "Tischtour" }).click();
   await expect(dialog).toContainText("Schritt 1 von 4");
@@ -487,7 +488,7 @@ test("Tischtour: Ziele im neuen Aufbau und höchstens drei Minuten", async ({ pa
 test("Online: Chatliste, Gruppenchat mit Profilbild und Präsenz", async ({ browser }, info) => {
   const host = await browser.newPage({ viewport: { width: 1440, height: 940 } }), guest = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   try {
-    await host.goto("/");
+    await host.goto("/?spiel=monopoly");
     await phone(host).getByRole("button", { name: "Lobby erstellen", exact: true }).click();
     await host.getByLabel("Gastname").fill("Anna");
     await host.getByRole("button", { name: "Lobby eröffnen" }).click();
@@ -530,6 +531,38 @@ test("Online: Chatliste, Gruppenchat mit Profilbild und Präsenz", async ({ brow
   }
 });
 
+test("Online: ausgeschiedener Host verlässt die laufende Partie, der Nachfolger bleibt Host", async ({ browser }) => {
+  const pages = await Promise.all([0, 1, 2].map(() => browser.newPage()));
+  const [host, ben, mia] = pages;
+  try {
+    for (const page of pages) await page.addInitScript(() => localStorage.setItem("sm-board-style", "photos"));
+    await host.goto("/?spiel=monopoly");
+    await phone(host).getByRole("button", { name: "Lobby erstellen" }).click();
+    await host.getByLabel("Gastname").fill("Anna"); await host.getByRole("button", { name: "Lobby eröffnen" }).click();
+    const code = (await host.getByTitle("Einladungslink kopieren").innerText()).trim();
+    for (const [page, name, token] of [[ben, "Ben", 1], [mia, "Mia", 2]] as const) {
+      await page.goto(`/?raum=${code}`);
+      await page.getByLabel("Gastname").fill(name); await page.locator(".tokens button").nth(token).click();
+      await page.getByRole("button", { name: "Beitreten", exact: true }).click();
+      await expect(phone(page).getByRole("heading", { name: "Deine Lobby" })).toBeVisible();
+    }
+    for (const page of pages) await phone(page).getByRole("button", { name: "Bereit melden" }).click();
+    await phone(host).getByRole("button", { name: "Partie starten" }).click();
+    await phone(host).getByRole("button", { name: "Bankrott melden" }).click();
+    await phone(host).getByRole("button", { name: "Aufgeben", exact: true }).click();
+    await expect(phone(ben).locator(".seat-main strong").filter({ hasText: "Host" })).toHaveText(/Ben|Mia/);
+    await phone(host).getByRole("button", { name: "Spiel verlassen", exact: true }).click();
+    await expect(host.getByRole("navigation", { name: "Spiel wählen" })).toBeVisible();
+    const next = await phone(ben).locator(".seat-main strong").filter({ hasText: "Host" }).innerText();
+    const [leaving, remaining] = next.includes("Ben") ? [ben, mia] : [mia, ben];
+    await leaving.context().setOffline(true);
+    await expect(phone(remaining).locator(".seat-main strong").filter({ hasText: "Host" })).toContainText("Du");
+    await leaving.context().setOffline(false);
+    await expect(leaving.getByRole("alertdialog", { name: "Verbindung verloren" })).toHaveCount(0, { timeout: 15000 });
+    await expect(phone(leaving).locator(".seat-main strong").filter({ hasText: "Host" })).not.toContainText("Du");
+  } finally { await Promise.all(pages.map((page) => page.close())); }
+});
+
 test("Online: zwei Gäste und Bot spielen mit Zahlung, Casino und Handel", async ({ browser }) => {
   test.setTimeout(300_000);
   const contexts = [await browser.newContext(), await browser.newContext()];
@@ -553,7 +586,7 @@ test("Online: zwei Gäste und Bot spielen mit Zahlung, Casino und Handel", async
         const data = JSON.parse(String(frame.payload));
         if (data.view) views[index] = data.view;
       }));
-      await page.goto("http://127.0.0.1:8787");
+      await page.goto("/?spiel=monopoly");
     }
     const send = async (index: number, cmd: Command) => {
       const v = views[index]!;

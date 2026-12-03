@@ -2,15 +2,21 @@ import { get, set, del } from "idb-keyval";
 import { apply, newGame, player, tick } from "../game/engine";
 import { project, type View } from "../game/view";
 import { actor, advance, botReadyAt } from "../game/scheduler";
+import { electHost } from "../game/host";
 import { migrateBoard, openTrade, tradeWindow, type Game, type Command } from "../game/model";
 import { watchDevice, type Presence } from "./presence";
 export type Mode = "local" | "create" | "join" | "resume";
 export type Link = { state: "online" | "connecting" | "lost" | "closed"; attempt: number; retryAt: number };
-export type Channel = { send: (cmd: Command) => void; close: () => void; activity?: (activity: "trade" | null) => void; reconnect?: () => void };
+export type GameChannel<C> = { send: (cmd: C) => void; close: () => void; leave?: () => Promise<void>; activity?: (activity: "trade" | null) => void; reconnect?: () => void };
+export type Channel = GameChannel<Command>;
 type Sink = (v: View) => void;
 type Notice = (message: string) => void;
 type PresenceSink = (presence: Record<string, Presence>) => void;
 const localKey = "swiss-market:local:v1";
+const keys = {
+  monopoly: { mode: "sm-mode", room: "sm-online" },
+  stock: { mode: "stock-mode", room: "stock-online" },
+};
 export async function connect(
   mode: Mode,
   name: string,
@@ -34,7 +40,10 @@ export async function connect(
       s = apply(s, human.id, { type: "BOT", level: "Mittel" });
     }
     let state = migrateBoard(s);
-    const id = s.host;
+    electHost(state);
+    const human = s.players.find((p) => !p.bot);
+    if (!human) throw Error("Der lokale Spielstand hat keinen menschlichen Platz.");
+    const id = human.id;
     let timer: ReturnType<typeof setTimeout>;
     let queue = Promise.resolve();
     const save = async (next: Game) => {
@@ -76,6 +85,7 @@ export async function connect(
     };
     await save(state);
     localStorage.setItem("sm-mode", "local");
+    localStorage.setItem("sm-kind", "monopoly");
     status("Lokal");
     const stopDevice = watchDevice((info) => presence({ [id]: { ...info, rtt: null } }));
     return {
@@ -84,6 +94,7 @@ export async function connect(
           const updated = tick(state, Date.now());
           return updated !== state ? updated : apply(state, id, cmd);
         }),
+      leave: async () => { closed = true; clearTimeout(timer); await queue; },
       close: () => {
         closed = true;
         clearTimeout(timer);
@@ -91,22 +102,28 @@ export async function connect(
       },
     };
   }
-  const remembered = JSON.parse(localStorage.getItem("sm-online") ?? "{}");
+  return connectOnline<View, Command>(mode, "monopoly", { name, token, code, photo }, sink, notice, status, link,
+    (v, offset) => ({ ...v, clockOffset: offset, tradeUntil: v.tradeUntil ? v.tradeUntil + offset : 0, deadline: v.deadline ? v.deadline + offset : 0 }), presence);
+}
+export async function connectOnline<V extends { version: number; epoch: number }, C>(
+  mode: Exclude<Mode, "local">, kind: "monopoly" | "stock", guest: { name: string; code: string; token?: number; photo?: string },
+  sink: (v: V) => void, notice: Notice, status: Notice, link: (state: Link) => void, adjust: (v: V, offset: number) => V, presence?: PresenceSink,
+): Promise<GameChannel<C>> {
+  let closed = false;
+  const remembered = JSON.parse(localStorage.getItem(keys[kind].room) ?? "{}");
   const response = await fetch(`/api/${mode}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      name,
-      token,
-      code: mode === "resume" ? remembered.code : code,
+      ...guest, kind,
+      code: mode === "resume" ? remembered.code : guest.code,
       game: remembered.game,
-      photo,
     }),
   });
   if (!response.ok)
     throw Error(
       response.status === 403
-        ? "Beitritt nicht möglich. Code, freie Figur und Lobby prüfen."
+        ? kind === "stock" ? "Beitritt nicht möglich. Börsenraum, Code und freie Plätze prüfen." : "Beitritt nicht möglich. Code, freie Figur und Lobby prüfen."
         : response.status === 429
           ? "Zu viele Versuche. Bitte kurz warten."
           : "Online-Dienst nicht erreichbar. Lokal gegen Bots ist ohne Cloud verfügbar.",
@@ -122,10 +139,11 @@ export async function connect(
     typeof info.game !== "string"
   )
     throw Error("Ungültige Raumantwort");
-  localStorage.setItem("sm-online", JSON.stringify(info));
-  localStorage.setItem("sm-mode", "online");
+  localStorage.setItem(keys[kind].room, JSON.stringify(info));
+  localStorage.setItem(keys[kind].mode, "online");
+  if (kind === "monopoly") localStorage.setItem("sm-kind", kind);
   let socket: WebSocket,
-    latest: View | undefined,
+    latest: V | undefined,
     retries = 0,
     timer: ReturnType<typeof setTimeout>,
     rtt: number | null = null,
@@ -135,7 +153,7 @@ export async function connect(
   const report = () => {
     if (device && socket?.readyState === 1) socket.send(JSON.stringify({ presence: { ...device, rtt, activity } }));
   };
-  const stopDevice = watchDevice((info) => {
+  const stopDevice = presence && watchDevice((info) => {
     device = info;
     report();
   });
@@ -191,20 +209,13 @@ export async function connect(
         if (first) report();
         return;
       }
-      if (packet.presence && typeof packet.presence === "object") presence(packet.presence);
+      if (packet.presence && typeof packet.presence === "object") presence?.(packet.presence);
       if (packet.view) {
         const clockOffset =
           typeof packet.serverTime === "number"
             ? Date.now() - packet.serverTime
             : 0;
-        latest = {
-          ...packet.view,
-          clockOffset,
-          tradeUntil: packet.view.tradeUntil ? packet.view.tradeUntil + clockOffset : 0,
-          deadline: packet.view.deadline
-            ? packet.view.deadline + clockOffset
-            : 0,
-        } as View;
+        latest = adjust(packet.view, clockOffset);
         sink(latest);
         status("Online");
         link({ state: "online", attempt: 0, retryAt: 0 });
@@ -214,7 +225,7 @@ export async function connect(
     };
     socket.onclose = (event) => {
       if (closed) return;
-      if (event.code === 1008) {
+      if (event.code === 1008 || event.reason === "Spiel verlassen") {
         notice("Dieser Platz ist nicht mehr verfügbar.");
         status("Getrennt");
         link({ state: "closed", attempt: retries, retryAt: 0 });
@@ -234,6 +245,10 @@ export async function connect(
   window.addEventListener("online", online);
   open();
   return {
+    leave: async () => {
+      const response = await fetch("/api/leave", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: info.code, game: info.game }) });
+      if (!response.ok && response.status !== 403) throw Error("Spiel konnte nicht verlassen werden. Bitte erneut versuchen.");
+    },
     send: (cmd) => {
       if (!latest || socket.readyState !== 1) {
         notice("Keine Verbindung. Bitte erneut versuchen.");
@@ -252,7 +267,7 @@ export async function connect(
       closed = true;
       clearTimeout(timer);
       clearInterval(pinger);
-      stopDevice();
+      stopDevice?.();
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
       socket?.close();
@@ -268,8 +283,10 @@ export async function connect(
     },
   };
 }
-export async function forget() {
-  localStorage.removeItem("sm-mode");
-  localStorage.removeItem("sm-online");
-  await del(localKey);
+export const stockKey = "spieldeck:stock:local:v1";
+export async function forget(kind: "monopoly" | "stock" = "monopoly") {
+  await del(kind === "stock" ? stockKey : localKey);
+  localStorage.removeItem(keys[kind].mode);
+  localStorage.removeItem(keys[kind].room);
+  if (kind === "monopoly") localStorage.removeItem("sm-kind");
 }

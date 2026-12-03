@@ -149,6 +149,7 @@ test("Konkurs überträgt unterdecktes Eigentum samt festem Darlehen", () => {
   assert.equal(next.assets[3].loan, 80 * M);
   assert.equal(next.players[1].cash, 501 * M);
   assert.equal(next.players[0].cash, 0);
+  assert.equal(next.host, "b");
   assert.deepEqual(next.winners, ["b"]);
 });
 test("Gebot reserviert einmal, Auktion endet erst nach allen Pässen und Zuschlag zahlt einmal", () => {

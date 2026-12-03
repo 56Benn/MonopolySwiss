@@ -8,6 +8,7 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { newGame, player } from "../game/model.ts";
 import { M } from "../game/board.ts";
 import type { View } from "../game/view.ts";
+import type { StockCommand, StockView } from "../game/stock/market.ts";
 test(
   "SQLite-Neustart: Raum 012345, Gastbindung, persistenter Auktionsalarm und Deduplizierung",
   { timeout: 30000 },
@@ -59,6 +60,7 @@ test(
           resourcePersistencePath: path,
         }),
       );
+
     let mf = start();
     type Harness = {
       fixture: (data: unknown) => Promise<void>;
@@ -148,3 +150,68 @@ test(
     }
   },
 );
+
+test("Online-Runden: gemeinsames Weiter, Kursschritte, private und genau einmal ausgezahlte Positionen", { timeout: 45000 }, async () => {
+  const [alias, app] = await Promise.all(["alias", "worker"].map((entry) => build({ entryPoints: [join("server", `${entry}.ts`)], bundle: true, format: "esm", platform: "browser", external: ["cloudflare:workers"], write: false })));
+  const mf = new Miniflare(convertV4MiniflareOptions({ workers: [
+    { name: "spieldeck", modules: true, script: alias.outputFiles[0].text, compatibilityDate: "2025-10-01", serviceBindings: { GAMES: "swiss-market" } },
+    { name: "swiss-market", modules: true, script: app.outputFiles[0].text, compatibilityDate: "2025-10-01", durableObjects: { ROOMS: { className: "MarketRoom", useSQLite: true } } },
+  ] }));
+  const origin = "http://stock.test";
+  async function peer(name: string, code = "") {
+    const res = await mf.dispatchFetch(`${origin}/api/${code ? "join" : "create"}`, { method: "POST", headers: { Origin: origin },
+      body: JSON.stringify({ kind: "stock", name, code }) });
+    assert.equal(res.status, 200);
+    const info = await res.json() as { code: string; game: string };
+    const ws = (await mf.dispatchFetch(`${origin}/api/socket?code=${info.code}&game=${info.game}`, {
+      headers: { Origin: origin, Upgrade: "websocket", Cookie: res.headers.get("set-cookie")!.split(";")[0] },
+    })).webSocket!;
+    let view: StockView, error = "";
+    const acks = new Set<string>();
+    ws.addEventListener("message", (e) => {
+      const packet = JSON.parse(String(e.data));
+      if (packet.view) view = packet.view;
+      if (packet.ack) acks.add(packet.ack);
+      if (packet.error) error = packet.error;
+    });
+    ws.accept();
+    const wait = async (condition: () => boolean) => {
+      const until = Date.now() + 15000;
+      while (!condition()) {
+        assert.ok(!error, error); assert.ok(Date.now() < until, "Ausstehende Börsenantwort");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    await wait(() => !!view);
+    return { view: () => view, wait, send: async (cmd: StockCommand, actionId = crypto.randomUUID()) => {
+      acks.delete(actionId);
+      ws.send(JSON.stringify({ cmd, epoch: view.epoch, version: view.version, actionId }));
+      await wait(() => acks.has(actionId));
+    } };
+  }
+  try {
+    const host = await peer("Host"), code = host.view().code;
+    const [a, b] = await Promise.all([peer("Anna", code), peer("Ben", code)]);
+    await host.send({ type: "START" });
+    await Promise.all([host, a, b].map((p) => p.wait(() => p.view().phase === "investing")));
+    const cmd: StockCommand = { type: "INVEST", stock: 3, direction: "up", stake: "200000" }, action = crypto.randomUUID();
+    await Promise.all([a.send(cmd, action), b.send({ ...cmd, stock: 4, direction: "down", stake: "50000" })]);
+    await a.send(cmd, action);
+    assert.equal(a.view().exchange!.cash, "800000"); assert.equal(b.view().exchange!.cash, "950000");
+    assert.equal(a.view().exchange!.positions.length, 1); assert.equal(host.view().exchange!.positions.length, 0);
+    await Promise.all([a.send({ type: "NEXT" }), b.send({ type: "NEXT" })]);
+    await host.wait(() => host.view().ready.length === 2);
+    assert.equal(host.view().phase, "investing");
+    await host.send({ type: "NEXT" });
+    await Promise.all([host, a, b].map((p) => p.wait(() => p.view().phase === "moving" && p.view().ticks >= 1)));
+    assert.deepEqual(a.view().exchange!.series, b.view().exchange!.series);
+    const close: StockCommand = { type: "CASHOUT", id: a.view().exchange!.positions[0].id }, closeId = crypto.randomUUID();
+    await a.send(close, closeId); const cash = a.view().exchange!.cash;
+    await a.send(close, closeId);
+    assert.equal(a.view().exchange!.cash, cash); assert.equal(a.view().exchange!.positions.length, 0);
+    assert.equal(b.view().exchange!.positions.length, 1);
+    await b.wait(() => b.view().round === 2);
+    assert.equal(b.view().phase, "investing"); assert.deepEqual(b.view().exchange!.positions, []);
+    assert.equal(b.view().exchange!.settlement?.round, 1);
+  } finally { await mf.dispose(); }
+});

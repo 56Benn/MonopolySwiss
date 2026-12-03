@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Command } from "../game/model.ts";
+import { firms, roundOptions, stakePattern, type StockCommand } from "../game/stock/market.ts";
 const amount = z.int().nonnegative();
 const seat = z.string().uuid();
 const tile = z.int().min(0).max(39);
@@ -99,3 +100,11 @@ export const envelope = z.strictObject({
   version: amount,
   cmd: command,
 });
+const stock = z.int().min(0).max(firms.length - 1);
+const stockCommand: z.ZodType<StockCommand> = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.enum(["START", "PAUSE", "REPLAY", "NEXT"]) }),
+  z.strictObject({ type: z.literal("ROUNDS"), count: z.literal(roundOptions) }),
+  z.strictObject({ type: z.literal("INVEST"), stock, direction: z.enum(["up", "down"]), stake: z.string().regex(stakePattern) }),
+  z.strictObject({ type: z.literal("CASHOUT"), id: z.int().positive() }),
+]);
+export const stockEnvelope = envelope.extend({ cmd: stockCommand });
