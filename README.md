@@ -1,5 +1,7 @@
 # Spieldeck
 
+**Online spielen:** [Spielauswahl](https://swiss-market.ben-k-jenzer.workers.dev/) · [Direkt zum Stock Market Simulator](https://swiss-market.ben-k-jenzer.workers.dev/?spiel=boerse)
+
 Spielauswahl für lokale und private Online-Partien ohne Anmeldung. **Monopoly** öffnet den bisherigen Schweizer Spieltisch für 2–6 Plätze. Im **Stock Market Simulator** setzen alle auf steigende oder fallende Kurse derselben acht internationalen Firmen. Sämtliche Preise, Anlagen und Einsätze sind fiktives Spielgeld.
 
 ## Starten
@@ -64,9 +66,9 @@ Bei verborgenen Kontoständen fehlen fremde Guthaben und Vermögensverläufe im 
 
 1. Ein Cloudflare-Konto auf **Workers Free** verwenden. Manuelle Anmeldung einmal über `npx wrangler login` im eigenen Browser. Keine Schlüssel in das Projekt schreiben.
 2. `npm run build` und `npx wrangler deploy --dry-run` prüfen. Die Konfiguration enthält `new_sqlite_classes`, `ROOMS` und `ASSETS`; keine kostenpflichtige Datenbank, externe API oder dauerhaft laufender Server ist nötig.
-3. Erst bei gewollter Veröffentlichung `npm run deploy` ausführen. Die von Wrangler ausgegebene HTTPS-Adresse für Einladungen verwenden. Lokal wurde kein Cloud-Deployment ausgelöst.
+3. Mit `npm run deploy` wird der bestehende Worker `swiss-market` samt Spielauswahl, Monopoly und Börse aktualisiert. Die oben verlinkte Hauptadresse bleibt dabei unverändert.
 
-**Kurzer, spielneutraler Einstieg ohne Domainkauf:** [Die optionale Alias-Konfiguration](./wrangler.spieldeck.jsonc) verwendet `https://spieldeck.<deine-workers-subdomain>.workers.dev`. Der Name muss nur im eigenen Workers-Konto frei sein. Vor Veröffentlichung im Dashboard prüfen, dass `spieldeck` nicht bereits einem anderen Projekt gehört. Erst den bisherigen Worker mit `npm run deploy` aktualisieren, dann den Alias mit `npm run deploy:alias` veröffentlichen. Das Service Binding leitet auch WebSockets an denselben Worker weiter: keine zweite Datenbank, kein Umzug der Räume. Bestehende Einladungen und Gastsitzungen funktionieren weiterhin unter ihrer bisherigen Adresse. Cookies und lokale Spielstände sind je Browser-Origin getrennt: eine laufende Partie auf der Adresse fortsetzen, auf der man beigetreten ist. Verfügbarkeit und Live-Adresse sind erst nach Veröffentlichung im eigenen Konto bestätigt. Der zusätzliche Worker unterliegt denselben Free-Kontingenten.
+**Spielneutraler Einstieg ohne Domainkauf:** Der zusätzliche Worker [spieldeck](https://spieldeck.ben-k-jenzer.workers.dev/) leitet Anfragen und WebSockets per Service Binding an `swiss-market` weiter. Beide Adressen verwenden dieselben Räume. Falls die Alias-Adresse noch nicht per HTTPS erreichbar ist, funktioniert der oben verlinkte Haupteinstieg. Cookies und lokale Spielstände sind pro Browser-Origin getrennt: Eine laufende Partie auf der Adresse fortsetzen, auf der man beigetreten ist. Änderungen an der [Alias-Konfiguration](./wrangler.spieldeck.jsonc) mit `npm run deploy:alias` veröffentlichen. Der zusätzliche Worker unterliegt denselben Free-Kontingenten.
 
 Stand der geprüften Angaben: **19.11.2026**. [Workers Free](https://developers.cloudflare.com/workers/platform/pricing/) umfasst 100'000 dynamische Requests pro Tag und 10 ms CPU pro Aufruf. [SQLite Durable Objects Free](https://developers.cloudflare.com/durable-objects/platform/pricing/) umfasst 100'000 Requests und 13'000 GB-s pro Tag; 5 Mio. gelesene und 100'000 geschriebene Zeilen pro Tag, 5 GB Gesamtspeicher. Ein Alarm-Setzen zählt als Schreibvorgang. Worker- und DO-Kontingente sind getrennt. Direkt ausgelieferte [Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) sind kostenlos; hier läuft nur `/api/*` immer über den Worker.
 
