@@ -120,7 +120,7 @@ test("Jede wählbare Rundenzahl: frühes Weiter und Timeout enden mit exakt so v
     stockAction(fast, "host", { type: "REPLAY" }, time + 1); assert.equal(fast.phase, "lobby"); assert.equal(fast.rounds, rounds);
   }
 });
-test("Kursfolgen enthalten beide Richtungen, flache Schritte und gelegentliche starke Ausschläge", () => {
+test("Kursfolgen enthalten flache Schritte, normale Bewegungen bis 6 % und Ausschläge über 20 % in beide Richtungen", () => {
   const observed = firms.map(() => ({ flat: false, up: false, down: false }));
   let small = 0, total = 0;
   for (let seed = 0; seed < 18; seed++) {
@@ -128,13 +128,13 @@ test("Kursfolgen enthalten beide Richtungen, flache Schritte und gelegentliche s
     s.market!.series.forEach((line, i) => line.slice(1).forEach((value, j) => {
       const move = value / line[j] - 1;
       if (move === 0) observed[i].flat = true;
-      if (move > .14) observed[i].up = true;
-      if (move < -.14) observed[i].down = true;
-      if (Math.abs(move) <= .041) small++;
+      if (move > .20) observed[i].up = true;
+      if (move < -.20) observed[i].down = true;
+      if (Math.abs(move) <= .061) small++;
       total++;
     }));
   }
-  assert.ok(small / total > .85); assert.ok(observed.every((o) => o.flat && o.up && o.down));
+  assert.ok(small / total > .8 && small / total < .90); assert.ok(observed.every((o) => o.flat && o.up && o.down));
 });
 test("CHF 100 pro Position: spürbare Gewinne und Verluste nach fünf Schritten, nie mehr Verlust als der Einsatz", () => {
   const returns: bigint[] = [];
@@ -181,7 +181,62 @@ test("Ältere Zeitpartien behalten Raum, Verlauf und ausbezahltes Spielgeld ohne
 test("Protokoll: nur Rundenzahl, Weiter und gültige Positionsabsichten; keine Gesamtdauer oder Client-Kurse", () => {
   const valid = { type: "INVEST", stock: 7, direction: "down", stake: "10000" };
   const accepts = (cmd: unknown) => stockEnvelope.safeParse({ actionId: crypto.randomUUID(), epoch: 1, version: 1, cmd }).success;
-  for (const cmd of [valid, { type: "CASHOUT", id: 1 }, { type: "NEXT" }, { type: "ROUNDS", count: 37 }, { type: "ROUNDS", count: 50 }]) assert.ok(accepts(cmd));
+  for (const cmd of [valid, { ...valid, stopLoss: "1500", takeProfit: "2500" }, { type: "CASHOUT", id: 1 }, { type: "NEXT" }, { type: "RESIGN" }, { type: "ROUNDS", count: 37 }, { type: "ROUNDS", count: 50 }]) assert.ok(accepts(cmd));
   for (const cmd of [{ ...valid, stock: 8 }, { ...valid, direction: "sideways" }, { ...valid, stake: "-100" }, { ...valid, stake: "0" },
-    { ...valid, price: 250 }, { type: "CASHOUT" }, { type: "ROUNDS", count: 4 }, { type: "ROUNDS", count: 51 }, { type: "ROUNDS", count: 8.5 }, { type: "DURATION", minutes: 8 }]) assert.equal(accepts(cmd), false);
+    { ...valid, stopLoss: "0" }, { ...valid, takeProfit: "-100" }, { ...valid, price: 250 }, { type: "CASHOUT" }, { type: "ROUNDS", count: 4 }, { type: "ROUNDS", count: 51 }, { type: "ROUNDS", count: 8.5 }, { type: "DURATION", minutes: 8 }]) assert.equal(accepts(cmd), false);
+});
+
+test("Stop-Loss und Gewinnziel buchen am tatsächlichen Tick, einschliesslich exakter Grenze und Überspringen", () => {
+  const s = session(), m = s.market!;
+  advanceStock(s, 6000);
+  const order = { type: "INVEST", stock: 0, stake: "10000", direction: "up" } as const;
+  assert.throws(() => stockAction(s, "host", { ...order, stopLoss: "10001" }, 6000), /übersteigen/);
+  assert.equal(m.seq, 0); assert.equal(m.accounts.host.cash, startCash);
+  // The chosen company has a flat random step; equal opposing stakes cancel their price impact.
+  const flatTick = () => { m.rng = 10; };
+  const entry = m.series[0].at(-1)!;
+  const jump = Math.round(entry * 1.08), gain = positionValue({ stake: 10000n, direction: "up", entry }, jump) - 10000n;
+  stockAction(s, "host", { ...order, takeProfit: String(gain) }, 6000);
+  stockAction(s, "g0", { ...order, direction: "down", stopLoss: "1" }, 6000);
+  ready(s, "host", 6000); ready(s, "g0", 6000);
+  flatTick(); m.series[0][3] = jump; advanceStock(s, 8000);
+  assert.equal(m.series[0].at(-1), jump);
+  assert.deepEqual(m.accounts.host.positions, []); assert.deepEqual(m.accounts.g0.positions, []);
+  assert.equal(m.accounts.host.cash, startCash + gain); assert.equal(m.accounts.g0.cash, startCash - gain);
+  assert.equal(m.stats?.best?.reason, "takeProfit"); assert.equal(m.stats?.worst?.reason, "stopLoss");
+  assert.throws(() => stockAction(s, "host", { type: "CASHOUT", id: 1 }, 8010));
+  advanceStock(s, 16000);
+  assert.equal(stockView(s, "host").exchange!.settlement?.payout, String(10000n + gain));
+  stockAction(s, "g0", { type: "RESIGN" }, 16000);
+  const view = stockView(s, "host"); assert.equal(view.stats?.count, 2);
+  assert.equal(view.stats?.best?.player, "host"); assert.equal(view.stats?.worst?.player, "g0");
+  assert.equal(view.stats?.stakes, "20000"); assert.deepEqual(view.results.map((r) => r.name), ["Anna"]);
+  assert.doesNotThrow(() => JSON.stringify(view));
+});
+test("All-in ist nicht ausgeschieden: erst Vermögen null liquidiert, ausgeschiedene Plätze bleiben sichtbar", () => {
+  const s = session(19, 2), m = s.market!;
+  invest(s, "host", "up", startCash); invest(s, "g0", "down", 10000n);
+  const view = stockView(s, "g1");
+  assert.deepEqual(view.leaderboard.map((p) => p.rank), [1, 1, 1]);
+  assert.equal(view.leaderboard[0].cash, "0"); assert.equal(view.leaderboard[0].total, String(startCash));
+  for (const p of s.players) ready(s, p.id, 6000);
+  m.series[0][3] = Math.floor(m.accounts.host.positions[0].entry / 2);
+  advanceStock(s, 8000);
+  assert.equal(s.players[0].exitReason, "liquidated"); assert.equal(s.host, "g0");
+  const after = stockView(s, "host");
+  assert.equal(after.leaderboard.at(-1)?.rank, null); assert.equal(after.leaderboard.at(-1)?.total, "0");
+  assert.throws(() => ready(s, "host", 8000), /Kein aktiver/);
+  leaveStockRound(s, "g0", 8000); assert.equal(s.phase, "over");
+  const end = stockView(s, "g1"); assert.equal(end.results[0].id, "g1"); assert.equal(end.leaderboard.length, 3);
+  assert.equal(end.stats?.count, 2); assert.equal(end.stats?.worst?.reason, "liquidated"); assert.equal(end.stats?.best?.reason, "left");
+  assert.equal(end.leaderboard.find((r) => r.id === "g0")?.rank, null);
+});
+test("Gleichstand, Aufgabe ohne Trades und Neustart nach Solo-Ausscheiden", () => {
+  const tied = session(); advanceStock(tied, 200000);
+  assert.deepEqual(stockView(tied, "host").results.map((r) => r.rank), [1, 1]);
+  const s = session(9, 0); stockAction(s, "host", { type: "PAUSE" }, 6000); stockAction(s, "host", { type: "RESIGN" }, 6100);
+  const end = stockView(s, "host"); assert.deepEqual(end.results, []); assert.equal(end.stats?.best, null);
+  assert.equal(end.canReplay, true); assert.equal(nextStockWake(s), null);
+  stockAction(s, "host", { type: "REPLAY" }, 6101); assert.equal(s.players[0].out, false);
+  stockAction(s, "host", { type: "START" }, 6200, 3); assert.equal(s.market!.stats?.count, 0);
 });

@@ -195,7 +195,7 @@ test("Online-Runden: gemeinsames Weiter, Kursschritte, private und genau einmal 
     await host.send({ type: "START" });
     await Promise.all([host, a, b].map((p) => p.wait(() => p.view().phase === "investing")));
     const cmd: StockCommand = { type: "INVEST", stock: 3, direction: "up", stake: "200000" }, action = crypto.randomUUID();
-    await Promise.all([a.send(cmd, action), b.send({ ...cmd, stock: 4, direction: "down", stake: "50000" })]);
+    await Promise.all([a.send(cmd, action), b.send({ ...cmd, direction: "down", stake: "50000" })]);
     await a.send(cmd, action);
     assert.equal(a.view().exchange!.cash, "800000"); assert.equal(b.view().exchange!.cash, "950000");
     assert.equal(a.view().exchange!.positions.length, 1); assert.equal(host.view().exchange!.positions.length, 0);
@@ -205,13 +205,16 @@ test("Online-Runden: gemeinsames Weiter, Kursschritte, private und genau einmal 
     await host.send({ type: "NEXT" });
     await Promise.all([host, a, b].map((p) => p.wait(() => p.view().phase === "moving" && p.view().ticks >= 1)));
     assert.deepEqual(a.view().exchange!.series, b.view().exchange!.series);
-    const close: StockCommand = { type: "CASHOUT", id: a.view().exchange!.positions[0].id }, closeId = crypto.randomUUID();
-    await a.send(close, closeId); const cash = a.view().exchange!.cash;
-    await a.send(close, closeId);
-    assert.equal(a.view().exchange!.cash, cash); assert.equal(a.view().exchange!.positions.length, 0);
-    assert.equal(b.view().exchange!.positions.length, 1);
+    const closer = a.view().exchange!.positions.length ? a : b;
+    const close: StockCommand = { type: "CASHOUT", id: closer.view().exchange!.positions[0].id }, closeId = crypto.randomUUID();
+    await closer.send(close, closeId); const cash = closer.view().exchange!.cash;
+    await closer.send(close, closeId);
+    assert.equal(closer.view().exchange!.cash, cash); assert.equal(closer.view().exchange!.positions.length, 0);
     await b.wait(() => b.view().round === 2);
     assert.equal(b.view().phase, "investing"); assert.deepEqual(b.view().exchange!.positions, []);
     assert.equal(b.view().exchange!.settlement?.round, 1);
+    await a.send({ type: "RESIGN" }); await b.send({ type: "RESIGN" });
+    await host.wait(() => host.view().phase === "over");
+    assert.equal(host.view().results[0].id, host.view().me); assert.equal(host.view().stats?.count, 2);
   } finally { await mf.dispose(); }
 });

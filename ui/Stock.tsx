@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Clock3, Copy } from "lucide-react";
-import { changePercent, chf, firms, investSeconds, previewSteps, roundOptions, roundSteps, stakePattern, startCash, tickSeconds, type StockCommand, type StockView } from "../game/stock/market";
+import { changePercent, chf, closeLabels, exitLabels, firms, investSeconds, previewSteps, roundOptions, roundSteps, startCash, tickSeconds, type Direction, type StockCommand, type StockView } from "../game/stock/market";
 import { Modal } from "./panels";
 import { connectStock } from "./stockTransport";
 import { forget, type GameChannel, type Link, type Mode } from "./transport";
@@ -69,25 +69,56 @@ function RoundReceipt({ data }: { data: Data }) {
   return r && <section className="round-receipt" aria-label="Rundenabrechnung"><div><span>Runde {r.round} abgerechnet</span>
     <b className={BigInt(r.profit) < 0n ? "negative" : "positive"}>{signed(BigInt(r.profit))}</b></div><small>Automatisch ausgezahlt: {chf(r.payout)}</small></section>;
 }
+const directionText = (direction: Direction) => direction === "up" ? "↑ Steigt" : "↓ Fällt";
+function cents(input: string) {
+  const match = /^(\d{1,126})(?:[.,](\d{1,2}))?$/.exec(input.trim());
+  return match ? BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0")) : 0n;
+}
+function InvestmentTicket({ stock, cash, send, disabled }: { stock: number; cash: bigint; send: Send; disabled: boolean }) {
+  const [amount, setAmount] = useState(""), [direction, select] = useState<Direction | null>(null);
+  const [stop, setStop] = useState(""), [target, setTarget] = useState("");
+  const stake = cents(amount), stopLoss = stop.trim() ? cents(stop) : undefined, takeProfit = target.trim() ? cents(target) : undefined;
+  const valid = stake > 0n && stake <= cash, validStop = stopLoss === undefined || (stopLoss > 0n && stopLoss <= stake), validTarget = takeProfit === undefined || takeProfit > 0n;
+  const canConfirm = valid && direction !== null && validStop && validTarget && !disabled;
+  return <form className="round-ticket" onSubmit={(e) => {
+    e.preventDefault();
+    if (!canConfirm || !direction) return;
+    send({ type: "INVEST", stock, direction, stake: String(stake), stopLoss: stopLoss?.toString(), takeProfit: takeProfit?.toString() });
+    select(null);
+  }}>
+    <label>Einsatz in CHF<input type="text" inputMode="decimal" maxLength={129} value={amount} placeholder="z. B. 100" disabled={disabled}
+      onChange={(e) => setAmount(e.target.value)} aria-invalid={amount !== "" && !valid} aria-describedby="stake-help" /></label>
+    <small id="stake-help">{amount && !valid ? (stake > cash ? "Nicht genügend Spielgeld verfügbar." : "Bitte einen positiven Betrag mit höchstens zwei Nachkommastellen eingeben.") :
+      "Faktor 5 · Du riskierst höchstens deinen Einsatz."}</small>
+    <div className="direction-buttons" role="group" aria-label="Richtung wählen">{(["up", "down"] as const).map((d) =>
+      <button type="button" key={d} data-direction={d} disabled={disabled} aria-pressed={direction === d} onClick={() => select(d)}>{directionText(d)}</button>)}</div>
+    <details className="stock-limits"><summary>Stop-Loss und Gewinnziel (optional)</summary>
+      <p>Trage den Verlust oder Gewinn in CHF ein, bei dem automatisch ausgecasht wird. Es gilt der erste Kurs, der die Grenze erreicht oder überschreitet.</p>
+      <label>Stop-Loss: Verlust in CHF<input inputMode="decimal" maxLength={129} value={stop} placeholder="Ohne Limit" disabled={disabled}
+        onChange={(e) => setStop(e.target.value)} aria-invalid={!validStop} aria-describedby={!validStop ? "stop-error" : undefined} /></label>
+      {!validStop && <small id="stop-error">Positiver Betrag, höchstens so viel wie dein Einsatz.</small>}
+      <label>Gewinnziel: Gewinn in CHF<input inputMode="decimal" maxLength={129} value={target} placeholder="Ohne Limit" disabled={disabled}
+        onChange={(e) => setTarget(e.target.value)} aria-invalid={!validTarget} aria-describedby={!validTarget ? "target-error" : undefined} /></label>
+      {!validTarget && <small id="target-error">Bitte einen positiven CHF-Betrag eingeben.</small>}
+    </details>
+    {direction && valid && <p className="ticket-preview">{firms[stock].name} · {directionText(direction)} · {chf(stake)}
+      {stopLoss !== undefined && validStop && <> · Stop-Loss −{chf(stopLoss)}</>}{takeProfit !== undefined && validTarget && <> · Gewinnziel +{chf(takeProfit)}</>}</p>}
+    <button className="primary wide" disabled={!canConfirm}>Einsatz bestätigen</button>
+  </form>;
+}
 function StakeMenu({ v, stock, choose, send, disabled }: { v: StockView; stock: number; choose: (i: number) => void; send: Send; disabled: boolean }) {
   const data = v.exchange!, deciding = v.phase === "investing", ready = v.ready.includes(v.me);
-  const [input, setInput] = useState("100");
-  const match = /^(\d{1,126})(?:[.,](\d{1,2}))?$/.exec(input.trim());
-  const stake = match ? BigInt(match[1]) * 100n + BigInt((match[2] ?? "").padEnd(2, "0")) : 0n;
-  const cash = BigInt(data.cash), valid = stakePattern.test(String(stake)) && stake <= cash;
+  const self = v.players.find((p) => p.id === v.me)!, cash = BigInt(data.cash);
   const line = data.series[stock], last = line.at(-1)!, since = sinceStart(line), delta = changePercent(last, line.at(-2) ?? last);
   return <aside id="rundenmenue" tabIndex={-1} className="stock-panel stake-menu" aria-label="Einsatz und Positionen">
     <header className="round-heading"><div><small>{v.round ? `RUNDE ${v.round} VON ${v.rounds}` : "VORLAUF"}</small>
-      <h2>{deciding ? ready ? "Bereit" : "Dein Entscheid" : "Kurse beobachten"}</h2></div>
+      <h2>{self.out ? "Ausgeschieden" : deciding ? ready ? "Bereit" : "Dein Entscheid" : "Kurse beobachten"}</h2></div>
       <div><small>Freies Spielgeld</small><strong className="stock-cash">{chf(cash)}</strong></div></header>
     <label>Firma<select value={stock} onChange={(e) => choose(Number(e.target.value))}>{firms.map((f, i) => <option key={f.name} value={i}>{f.name} · {f.country}</option>)}</select></label>
     <dl className="stock-changes"><div><dt>Seit Start</dt><dd className={since < 0 ? "negative" : "positive"}>{percent(since)}</dd></div>
       <div><dt>Letztes Update</dt><dd className={delta < 0 ? "negative" : "positive"}>{percent(delta)}</dd></div></dl>
-    {deciding && !ready ? <div className="round-ticket"><label>Einsatz in CHF<input type="text" inputMode="decimal" maxLength={129} value={input} onChange={(e) => setInput(e.target.value)}
-      aria-invalid={!valid} aria-describedby="stake-help" /></label>
-    <small id="stake-help">{!valid ? (stake > cash ? "Nicht genügend Spielgeld verfügbar." : "Bitte einen positiven CHF-Betrag mit höchstens zwei Nachkommastellen eingeben.") : "Faktor 5: 10 % Kursbewegung bedeuten 50 % Gewinn oder Verlust. Du riskierst höchstens deinen Einsatz."}</small>
-    <div className="direction-buttons">{(["up", "down"] as const).map((direction) => <button key={direction} data-direction={direction}
-      disabled={!valid || disabled} onClick={() => send({ type: "INVEST", stock, direction, stake: String(stake) })}>{direction === "up" ? "↑ Steigt" : "↓ Fällt"}</button>)}</div>
+    {self.out ? <p className="round-hint">{self.exitReason ? exitLabels[self.exitReason] : "Ausgeschieden"}. Du kannst zuschauen oder das Spiel verlassen.</p> :
+      deciding && !ready ? <div><InvestmentTicket key={stock} stock={stock} cash={cash} send={send} disabled={disabled} />
       <button className="round-next" disabled={disabled} onClick={() => send({ type: "NEXT" })}>{data.positions.length ? "Weiter" : "Passen"}</button>
     </div> : <p className="round-hint">{ready && deciding ? "Dein Entscheid steht. Sobald alle bereit sind, läuft der Kurs weiter." :
       v.phase === "preview" ? "Schau dir den Vorlauf an. Danach kannst du für die erste Runde setzen." : "Die Kurse bewegen sich. Offene Positionen werden am Rundenende automatisch ausgezahlt."}</p>}
@@ -99,26 +130,55 @@ function StakeMenu({ v, stock, choose, send, disabled }: { v: StockView; stock: 
         const pnl = BigInt(p.value) - BigInt(p.stake);
         return <li key={p.id}><strong>{firms[p.stock].name} · {p.direction === "up" ? "↑ Steigt" : "↓ Fällt"}</strong>
           <div><span>Einsatz {chf(p.stake)}</span><b aria-label={`Gewinn oder Verlust: ${signed(pnl)}`} className={pnl < 0n ? "negative" : "positive"}>{signed(pnl)}</b></div>
+          {(p.stopLoss || p.takeProfit) && <small>{[p.stopLoss && `Stop-Loss −${chf(p.stopLoss)}`, p.takeProfit && `Gewinnziel +${chf(p.takeProfit)}`].filter(Boolean).join(" · ")}</small>}
           {v.phase === "moving" && <div><small>Wert {chf(p.value)}</small><button disabled={disabled || v.ticks === 0} onClick={() => send({ type: "CASHOUT", id: p.id })}>Auscashen</button></div>}</li>;
       })}</ul>
     </section><RoundReceipt data={data} />
   </aside>;
 }
+function Leaderboard({ v }: { v: StockView }) {
+  const ended = v.phase === "over";
+  return <section className="stock-panel stock-leaders" aria-label={ended ? "Schlussrangliste" : "Live-Rangliste"}>
+    <h2>{ended ? "Schlussrangliste" : "Live-Rangliste"}</h2>
+    <p>Vermögen = freies Spielgeld + aktueller Positionswert.</p>
+    <ol>{v.leaderboard.map((row) => <li key={row.id} data-out={row.rank === null}>
+      <strong>{row.rank === null ? "–" : `${row.rank}.`} {row.name}{row.id === v.me ? " · Du" : ""}</strong>
+      <b>{chf(row.total)}</b><small>Frei: {chf(row.cash)}</small>
+      {row.rank === null && <small>Ausgeschieden{row.exitReason && ` · ${exitLabels[row.exitReason]}`}</small>}
+    </li>)}</ol>
+  </section>;
+}
+function FinalStats({ v }: { v: StockView }) {
+  const stats = v.stats!;
+  const winners = v.results.filter((r) => r.rank === 1).map((r) => r.name);
+  const trade = (t: typeof stats.best, label: string) => <article className="trade-highlight"><small>{label}</small>
+    {t ? <><strong>{v.players.find((p) => p.id === t.player)!.name} · {signed(BigInt(t.profit))}</strong>
+      <span>{firms[t.stock].name} · {directionText(t.direction)} · Runde {t.round}</span><small>Einsatz {chf(t.stake)} · {closeLabels[t.reason]}</small></> : <span>Kein erfasster Trade.</span>}
+  </article>;
+  return <section className="stock-panel stock-summary" aria-label="Partieauswertung"><small>BÖRSENSCHLUSS</small>
+    <h2>{winners.length > 1 ? `Geteilter Sieg: ${winners.join(" & ")}` : winners.length ? `Gewinner: ${winners[0]}` : "Kein Gewinner"}</h2>
+    <p>{v.endReason === "elimination" ? (winners.length ? "Letzter aktiver Platz. Verbliebene Positionen wurden ausgezahlt." : "Alle Plätze sind ausgeschieden.") : `Alle ${v.rounds} Runden sind abgerechnet.`}</p>
+    <div className="trade-highlights">{trade(stats.best, "Bester Trade")}{trade(stats.worst, "Schlechtester Trade")}</div>
+    <p>{stats.count} abgeschlossene Trades · {stats.wins} mit Gewinn · {stats.losses} mit Verlust · {stats.count - stats.wins - stats.losses} ohne Veränderung. Insgesamt eingesetzt: {chf(stats.stakes)}.</p>
+    {stats.partial && <small>Bei dieser übernommenen Partie sind nur Abschlüsse seit der Aktualisierung erfasst.</small>}
+  </section>;
+}
 function Trading({ v, send, offline, leave }: { v: StockView; send: Send; offline: boolean; leave: () => void }) {
   const [stock, choose] = useState(0), data = v.exchange!;
-  return <div className="stock-terminal"><LiveGraph data={data} stock={stock} choose={choose} offerJump={v.phase === "investing" && !v.ready.includes(v.me)} />
+  const active = v.players.some((p) => p.id === v.me && !p.out);
+  return <>{v.phase === "over" && <FinalStats v={v} />}<Leaderboard v={v} />
+    <div className="stock-terminal"><LiveGraph data={data} stock={stock} choose={choose} offerJump={active && v.phase === "investing" && !v.ready.includes(v.me)} />
     {v.phase !== "over" ? <StakeMenu v={v} stock={stock} choose={choose} send={send} disabled={offline || v.pausedAt !== null} /> :
-      <section className="stock-panel"><small>BÖRSENSCHLUSS</small><h2>Schlussrangliste</h2>{v.round > 0 && <p>Alle {v.rounds} Runden sind abgerechnet.</p>}<RoundReceipt data={data} />
-        {v.results.map((r) => <article key={r.id} className="stock-result"><strong>{r.rank}. {r.name}</strong><p>Endvermögen <b>{chf(r.total)}</b><br />Gewinn / Verlust {signed(BigInt(r.total) - startCash)}</p></article>)}
-        <div className="stock-actions"><button disabled={offline || v.me !== v.host} onClick={() => send({ type: "REPLAY" })}>Nochmals spielen</button><button onClick={leave}>Zur Spielauswahl</button></div>
+      <section className="stock-panel"><h2>Dein Ergebnis</h2><p>Endvermögen <b>{chf(data.cash)}</b> · {signed(BigInt(data.cash) - startCash)}</p><RoundReceipt data={data} />
+        <div className="stock-actions"><button disabled={offline || !v.canReplay} onClick={() => send({ type: "REPLAY" })}>Nochmals spielen</button><button onClick={leave}>Zur Spielauswahl</button></div>
       </section>}
-  </div>;
+  </div></>;
 }
 export default function Stock() {
   const initialCode = new URLSearchParams(location.search).get("raum") ?? "";
   const [v, update] = useState<StockView | null>(null), [mode, setMode] = useState<Mode | null>(initialCode ? "join" : null);
   const [name, setName] = useState(localStorage.getItem("sm-name") ?? ""), [code, setCode] = useState(initialCode);
-  const [error, notice] = useState(""), [busy, setBusy] = useState(false), [leaving, confirmLeave] = useState(false);
+  const [error, notice] = useState(""), [busy, setBusy] = useState(false), [exit, confirmExit] = useState<"leave" | "resign" | null>(null);
   const [link, setLink] = useState<Link>({ state: "online", attempt: 0, retryAt: 0 }), channel = useRef<GameChannel<StockCommand> | null>(null);
   const connect = async (choice: Mode, restore = false) => {
     setBusy(true); notice("");
@@ -138,14 +198,16 @@ export default function Stock() {
   const leave = async () => {
     try {
       await channel.current?.leave?.(); channel.current?.close(); await forget("stock"); location.assign(location.pathname);
-    } catch (e) { confirmLeave(false); notice(e instanceof Error ? e.message : "Verlassen fehlgeschlagen."); }
+    } catch (e) { confirmExit(null); notice(e instanceof Error ? e.message : "Verlassen fehlgeschlagen."); }
   };
   const send: Send = (cmd) => { notice(""); channel.current?.send(cmd); };
   const host = v?.players.find((p) => p.id === v.host), offline = !!v?.code && link.state !== "online";
   const invite = v && `${location.origin}${location.pathname}?spiel=boerse&raum=${v.code}`;
   return <main className={`deck-shell${v?.exchange ? " stock-session" : ""}`}>
     <header className="deck-mast"><span className="deck-wordmark">SPIELDECK</span><span>02 / BÖRSE</span>
-      {!v ? <a href="./">Zur Spielauswahl</a> : <button onClick={() => confirmLeave(true)}>Spiel verlassen</button>}</header>
+      {!v ? <a href="./">Zur Spielauswahl</a> : <div className="stock-exit-actions">
+        {v.exchange && v.phase !== "over" && v.players.some((p) => p.id === v.me && !p.out) && <button disabled={offline} onClick={() => confirmExit("resign")}>Aufgeben</button>}
+        <button onClick={() => confirmExit("leave")}>Spiel verlassen</button></div>}</header>
     {error && <p className="stock-error" role="alert">{error}</p>}
     {link.state !== "online" && <p role="status" className="stock-feedback">{link.state === "closed" ? "Platz nicht mehr verfügbar." : "Verbindung zur Börse wird hergestellt …"} {link.state === "lost" && <button onClick={() => channel.current?.reconnect?.()}>Neu verbinden</button>}</p>}
     {!v ? <section className="deck-intro"><small>SIMULATION · FIKTIVES SPIELGELD</small><h1>Stock Market Simulator</h1>
@@ -165,7 +227,9 @@ export default function Stock() {
       {v.phase !== "over" && <Clock v={v} />}<span>Host: {host?.name ?? "–"}</span>
       {!v.code && v.phase !== "over" && <button onClick={() => send({ type: "PAUSE" })}>{v.pausedAt === null ? "Pausieren" : "Fortsetzen"}</button>}{v.pausedAt !== null && <a href="./">Zur Spielauswahl</a>}</div>
       <h1 className="stock-heading">Stock Market Simulator</h1><Trading v={v} send={send} offline={offline} leave={() => void leave()} /></>}
-    {leaving && <Modal title="Spiel verlassen?" close={() => confirmLeave(false)}><p>{v?.code ? "Andere spielen weiter. Beim Verlassen werden deine offenen Positionen ausgecasht." : "Der lokale Börsentag wird gelöscht. Mit Pausieren kannst du ihn stattdessen behalten."}</p>
+    {exit === "resign" && <Modal title="Partie aufgeben?" close={() => confirmExit(null)}><p>Du scheidest aus und kannst nicht mehr gewinnen. Deine offenen Positionen werden zum aktuellen Kurs ausgecasht. Du kannst bis zum Schluss zuschauen.</p>
+      <button onClick={() => confirmExit(null)}>Abbrechen</button><button className="danger" onClick={() => { confirmExit(null); send({ type: "RESIGN" }); }}>Aufgabe bestätigen</button></Modal>}
+    {exit === "leave" && <Modal title="Spiel verlassen?" close={() => confirmExit(null)}><p>{v?.code ? (v.phase === "lobby" || v.phase === "over" ? "Du verlässt diesen Raum." : "Beim Verlassen scheidest du aus. Deine offenen Positionen werden zum aktuellen Kurs ausgecasht.") : "Der lokale Börsentag wird gelöscht. Mit Pausieren kannst du ihn stattdessen behalten."}</p>
       <button className="primary" onClick={() => void leave()}>Spiel verlassen</button></Modal>}
   </main>;
 }

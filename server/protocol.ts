@@ -102,9 +102,10 @@ export const envelope = z.strictObject({
 });
 const stock = z.int().min(0).max(firms.length - 1);
 const stockCommand: z.ZodType<StockCommand> = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.enum(["START", "PAUSE", "REPLAY", "NEXT"]) }),
+  z.strictObject({ type: z.enum(["START", "PAUSE", "REPLAY", "NEXT", "RESIGN"]) }),
   z.strictObject({ type: z.literal("ROUNDS"), count: z.literal(roundOptions) }),
-  z.strictObject({ type: z.literal("INVEST"), stock, direction: z.enum(["up", "down"]), stake: z.string().regex(stakePattern) }),
+  z.strictObject({ type: z.literal("INVEST"), stock, direction: z.enum(["up", "down"]), stake: z.string().regex(stakePattern),
+    stopLoss: z.string().regex(stakePattern).optional(), takeProfit: z.string().regex(stakePattern).optional() }),
   z.strictObject({ type: z.literal("CASHOUT"), id: z.int().positive() }),
 ]);
 export const stockEnvelope = envelope.extend({ cmd: stockCommand });

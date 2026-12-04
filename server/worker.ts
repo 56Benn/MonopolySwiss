@@ -310,12 +310,13 @@ export class MarketRoom extends DurableObject<Env> {
         data.s.players.splice(data.s.players.findIndex((other) => other.id === id), 1);
         if (data.kind !== "stock") data.s.players.forEach((other) => { if (!other.bot) other.ready = false; });
         delete data.sessions[session];
-      } else if (data.kind === "stock" && data.s.phase !== "over") {
-        leaveStockRound(data.s, id, now); delete data.sessions[session];
+      } else if (data.kind === "stock") {
+        if (data.s.phase !== "over") leaveStockRound(data.s, id, now);
+        delete data.sessions[session];
       }
       for (const ws of this.ctx.getWebSockets())
         if ((ws.deserializeAttachment() as Attachment).id === id) ws.close(1000, "Spiel verlassen");
-      if (!data.s.players.some((other) => !("bot" in other && other.bot) && !other.out) && (data.s.phase === "lobby" || data.kind === "stock")) {
+      if (data.kind === "stock" ? !Object.keys(data.sessions).length : data.s.phase === "lobby" && !data.s.players.some((other) => !other.bot && !other.out)) {
         await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll();
       } else {
         data.last = now; data.s.version++; await this.save(data, now); this.broadcast(data);

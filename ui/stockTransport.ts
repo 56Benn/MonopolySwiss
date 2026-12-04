@@ -9,7 +9,7 @@ export async function connectStock(mode: Mode, name: string, code: string, resto
   const saved = restore ? await get<SavedStockRoom>(stockKey) : undefined;
   if (restore && !saved) throw Error("Der gespeicherte Börsentag wurde nicht gefunden.");
   let state = saved ? restoreStockRoom(saved) : stockRoom(seat(crypto.randomUUID(), name)), closed = false;
-  const id = state.host;
+  const id = state.players[0].id;
   let timer: ReturnType<typeof setTimeout>, queue = Promise.resolve();
   const schedule = () => {
     clearTimeout(timer);
