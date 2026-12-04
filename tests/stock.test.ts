@@ -15,23 +15,23 @@ const invest = (s: StockRoom, id: string, direction: Direction, stake: bigint, s
   stockAction(s, id, { type: "INVEST", stock, direction, stake: String(stake) }, time);
 const ready = (s: StockRoom, id: string, time: number) => stockAction(s, id, { type: "NEXT" }, time);
 
-test("Drei Vorschaukurse, volle 25 Sekunden ohne Kursbewegung, danach fünf einzelne Zwei-Sekunden-Schritte", () => {
+test("Sechs Sekunden Vorlauf, volle 25 Sekunden Entscheidungszeit, dann zehn kleinere Sekundenkurse", () => {
   const s = session(), m = s.market!;
   assert.ok(m.series.every((line) => line.length === 1)); assert.equal(s.round, 0);
   assert.throws(() => invest(s, "host", "up", 100n, 0, 0), /geschlossen/);
-  for (let step = 1; step <= 3; step++) {
-    assert.equal(advanceStock(s, step * 2000 - 1), false); assert.ok(advanceStock(s, step * 2000));
+  for (let step = 1; step <= 6; step++) {
+    assert.equal(advanceStock(s, step * 1000 - 1), false); assert.ok(advanceStock(s, step * 1000));
     assert.ok(m.series.every((line) => line.length === step + 1));
   }
   assert.equal(s.phase, "investing"); assert.equal(s.round, 1); assert.equal(s.deadline, 31000);
   invest(s, "host", "up", 10000n, 0, 30999);
   assert.equal(advanceStock(s, 30999), false); assert.equal(m.step, 6);
   assert.throws(() => invest(s, "g0", "down", 50n, 0, 31000), /geschlossen/);
-  assert.equal(s.phase, "moving"); assert.equal(nextStockWake(s), 33000);
-  for (let step = 1; step <= 5; step++) {
-    advanceStock(s, 31000 + step * 2000);
-    assert.ok(m.series.every((line) => line.length === 4 + step));
-    assert.equal(s.phase, step < 5 ? "moving" : "investing");
+  assert.equal(s.phase, "moving"); assert.equal(nextStockWake(s), 32000);
+  for (let step = 1; step <= 10; step++) {
+    advanceStock(s, 31000 + step * 1000);
+    assert.ok(m.series.every((line) => line.length === 7 + step));
+    assert.equal(s.phase, step < 10 ? "moving" : "investing");
   }
   assert.equal(s.round, 2); assert.equal(s.deadline, 66000);
   assert.equal(m.accounts.host.positions.length, 0);
@@ -46,7 +46,7 @@ test("Investieren ist nicht Weiter. Alle müssen entscheiden; beim Austritt bloc
   s.players[2].online = false;
   assert.equal(advanceStock(s, 8000), false);
   leaveStockRound(s, "g1", 8500);
-  assert.equal(s.phase, "moving"); assert.equal(nextStockWake(s), 10500);
+  assert.equal(s.phase, "moving"); assert.equal(nextStockWake(s), 9500);
   assert.throws(() => invest(s, "g1", "down", 1n, 0, 8500), /Kein aktiver/);
   advanceStock(s, 18500);
   assert.equal(s.round, 2); assert.deepEqual(s.ready, []);
@@ -79,14 +79,14 @@ test("Einmaliger CHF-Nettoeinfluss: 2'000 gegen 500, Aufteilen, Aufheben und zuf
   for (let i = 0; i < 10; i++) invest(split, `g${i}`, "up", 20_000n);
   invest(split, "host", "down", 50_000n); invest(net, "host", "up", 150_000n);
   invest(balanced, "host", "up", 50_000n); invest(balanced, "g0", "down", 50_000n);
-  for (const s of [single, split, net, balanced, none]) advanceStock(s, 33000);
+  for (const s of [single, split, net, balanced, none]) advanceStock(s, 32000);
   const lines = (s: StockRoom) => s.market!.series;
   assert.deepEqual(lines(single), lines(split)); assert.deepEqual(lines(single), lines(net));
   assert.deepEqual(lines(balanced), lines(none)); assert.deepEqual(lines(single).slice(1), lines(none).slice(1));
   const a = lines(single)[0], b = lines(none)[0];
-  assert.ok(Math.abs((a[4] - b[4]) / a[3] - .025) < .00002);
-  advanceStock(single, 35000); advanceStock(none, 35000);
-  assert.ok(Math.abs(a[5] / a[4] - b[5] / b[4]) < .00002);
+  assert.ok(Math.abs((a[7] - b[7]) / a[6] - .025) < .00002);
+  advanceStock(single, 33000); advanceStock(none, 33000);
+  assert.ok(Math.abs(a[8] / a[7] - b[8] / b[7]) < .00002);
 });
 test("Fünffacher Effekt ab Einstieg, kein negativer Positionswert und kein Wiederaufleben nach Totalverlust", () => {
   const p = { direction: "down" as const, stake: 10_000n, entry: 125_000 };
@@ -96,10 +96,10 @@ test("Fünffacher Effekt ab Einstieg, kein negativer Positionswert und kein Wied
   invest(s, "host", "down", 10_000n); invest(s, "host", "up", 10_000n);
   const [short, long] = a.positions;
   ready(s, "host", 6000); ready(s, "g0", 6000);
-  advanceStock(s, 8000); s.market!.series[0][4] = Math.round(short.entry * 1.5);
-  advanceStock(s, 10000); assert.deepEqual(a.positions.map((p) => p.id), [long.id]);
+  advanceStock(s, 8000); s.market!.series[0][8] = Math.round(short.entry * 1.5);
+  advanceStock(s, 9000); assert.deepEqual(a.positions.map((p) => p.id), [long.id]);
   assert.equal(a.cash, startCash - 20000n);
-  s.market!.series[0][5] = short.entry; advanceStock(s, 12000);
+  s.market!.series[0][9] = short.entry; advanceStock(s, 12000);
   assert.deepEqual(a.positions.map((p) => p.id), [long.id]);
 });
 test("Jede wählbare Rundenzahl: frühes Weiter und Timeout enden mit exakt so vielen Abrechnungen", () => {
@@ -115,12 +115,12 @@ test("Jede wählbare Rundenzahl: frühes Weiter und Timeout enden mit exakt so v
     advanceStock(slow, 6000 + rounds * 35000 - 1); assert.equal(slow.phase, "moving");
     advanceStock(slow, 6000 + rounds * 35000); assert.equal(slow.phase, "over");
     assert.deepEqual(slow.market!.series, fast.market!.series);
-    assert.equal(fast.market!.series[0].length, 1 + 3 + rounds * 5);
+    assert.equal(fast.market!.series[0].length, 1 + 6 + rounds * 10);
     assert.equal(advanceStock(fast, time + 1_000_000), false);
     stockAction(fast, "host", { type: "REPLAY" }, time + 1); assert.equal(fast.phase, "lobby"); assert.equal(fast.rounds, rounds);
   }
 });
-test("Kursfolgen enthalten flache Schritte, normale Bewegungen bis 6 % und Ausschläge über 20 % in beide Richtungen", () => {
+test("Kleinere Sekundenkurse behalten flache Abschnitte und gelegentliche Ausschläge in beiden Richtungen", () => {
   const observed = firms.map(() => ({ flat: false, up: false, down: false }));
   let small = 0, total = 0;
   for (let seed = 0; seed < 18; seed++) {
@@ -128,15 +128,16 @@ test("Kursfolgen enthalten flache Schritte, normale Bewegungen bis 6 % und Aussc
     s.market!.series.forEach((line, i) => line.slice(1).forEach((value, j) => {
       const move = value / line[j] - 1;
       if (move === 0) observed[i].flat = true;
-      if (move > .20) observed[i].up = true;
-      if (move < -.20) observed[i].down = true;
-      if (Math.abs(move) <= .061) small++;
+      assert.ok(Math.abs(move) < .175);
+      if (move > .12) observed[i].up = true;
+      if (move < -.12) observed[i].down = true;
+      if (Math.abs(move) <= .047) small++;
       total++;
     }));
   }
   assert.ok(small / total > .8 && small / total < .90); assert.ok(observed.every((o) => o.flat && o.up && o.down));
 });
-test("CHF 100 pro Position: spürbare Gewinne und Verluste nach fünf Schritten, nie mehr Verlust als der Einsatz", () => {
+test("CHF 100 pro Position: spürbare Gewinne und Verluste pro Runde, nie mehr Verlust als der Einsatz", () => {
   const returns: bigint[] = [];
   for (let seed = 0; seed < 80; seed++) {
     const s = session(seed, 1, 8);
@@ -158,9 +159,9 @@ test("Solo-Pause friert Entscheidungsfrist und ausstehende Bewegungsschritte ein
   assert.throws(() => ready(s, "host", 90000), /pausiert/);
   stockAction(s, "host", { type: "PAUSE" }, 90000); assert.equal(s.deadline, 114000);
   ready(s, "host", 91000); stockAction(s, "host", { type: "PAUSE" }, 93500);
-  assert.equal(s.ticks, 1); stockAction(s, "host", { type: "PAUSE" }, 110000);
-  assert.equal(nextStockWake(s), 111500);
-  assert.equal(advanceStock(s, 111499), false); advanceStock(s, 111500); assert.equal(s.ticks, 2);
+  assert.equal(s.ticks, 2); stockAction(s, "host", { type: "PAUSE" }, 110000);
+  assert.equal(nextStockWake(s), 110500);
+  assert.equal(advanceStock(s, 110499), false); advanceStock(s, 110500); assert.equal(s.ticks, 3);
 });
 test("Ältere Zeitpartien behalten Raum, Verlauf und ausbezahltes Spielgeld ohne doppelte Migration", () => {
   const prev = session(), saved: SavedStockRoom = {
@@ -199,7 +200,7 @@ test("Stop-Loss und Gewinnziel buchen am tatsächlichen Tick, einschliesslich ex
   stockAction(s, "host", { ...order, takeProfit: String(gain) }, 6000);
   stockAction(s, "g0", { ...order, direction: "down", stopLoss: "1" }, 6000);
   ready(s, "host", 6000); ready(s, "g0", 6000);
-  flatTick(); m.series[0][3] = jump; advanceStock(s, 8000);
+  flatTick(); m.series[0][6] = jump; advanceStock(s, 7000);
   assert.equal(m.series[0].at(-1), jump);
   assert.deepEqual(m.accounts.host.positions, []); assert.deepEqual(m.accounts.g0.positions, []);
   assert.equal(m.accounts.host.cash, startCash + gain); assert.equal(m.accounts.g0.cash, startCash - gain);
@@ -220,7 +221,7 @@ test("All-in ist nicht ausgeschieden: erst Vermögen null liquidiert, ausgeschie
   assert.deepEqual(view.leaderboard.map((p) => p.rank), [1, 1, 1]);
   assert.equal(view.leaderboard[0].cash, "0"); assert.equal(view.leaderboard[0].total, String(startCash));
   for (const p of s.players) ready(s, p.id, 6000);
-  m.series[0][3] = Math.floor(m.accounts.host.positions[0].entry / 2);
+  m.series[0][6] = Math.floor(m.accounts.host.positions[0].entry / 2);
   advanceStock(s, 8000);
   assert.equal(s.players[0].exitReason, "liquidated"); assert.equal(s.host, "g0");
   const after = stockView(s, "host");
@@ -239,4 +240,67 @@ test("Gleichstand, Aufgabe ohne Trades und Neustart nach Solo-Ausscheiden", () =
   assert.equal(end.canReplay, true); assert.equal(nextStockWake(s), null);
   stockAction(s, "host", { type: "REPLAY" }, 6101); assert.equal(s.players[0].out, false);
   stockAction(s, "host", { type: "START" }, 6200, 3); assert.equal(s.market!.stats?.count, 0);
+});
+
+test("Rundentendenz nutzt nur die letzten fünf bekannten Schritte und bleibt für alle dieselbe", () => {
+  for (const [history, expected] of [[[9, 3, 5, 6, 5, 7], 1], [[1, 7, 5, 4, 5, 3], -1], [[1, 8, 7, 8, 7, 8], 0]] as const) {
+    const s = session(), m = s.market!;
+    advanceStock(s, 5000); m.series[0] = history.map((v) => 100000 + v);
+    m.rng = 10; // The last preview step is flat, giving a +2, -2 or 0 vote margin.
+    advanceStock(s, 6000);
+    const host = stockView(s, "host").exchange!;
+    assert.equal(host.signals[0], expected); assert.deepEqual(host.signals, stockView(s, "g0").exchange!.signals);
+    ready(s, "host", 6000); ready(s, "g0", 6000); advanceStock(s, 15000);
+    assert.deepEqual(stockView(s, "host").exchange!.signals, host.signals);
+  }
+});
+test("Richtungen sind ohne Einsätze etwas besser als Zufall, nicht zuverlässig vorhersagbar", () => {
+  const cohorts = [{ total: 0, hits: 0 }, { total: 0, hits: 0 }, { total: 0, hits: 0 }];
+  for (let seed = 0; seed < 256; seed++) {
+    const s = session(Math.imul(seed + 1, 0x9e3779b1) >>> 0, 0, 8);
+    advanceStock(s, 6000);
+    for (let round = 0, now = 6000; round < 8; round++, now += 10000) {
+      const { series, signals } = stockView(s, "host").exchange!, before = series.map((line) => line.at(-1)!);
+      ready(s, "host", now); advanceStock(s, now + 10000);
+      signals.forEach((sign, i) => {
+        const c = cohorts[sign + 1]; c.total++;
+        if (Math.sign(series[i].at(-1)! - before[i]) === (sign || 1)) c.hits++;
+      });
+    }
+  }
+  cohorts.forEach((c, i) => {
+    const rate = c.hits / c.total;
+    assert.ok(c.total > 3000 && (i === 1 ? rate > .48 && rate < .52 : rate > .51 && rate < .56), `Gruppe ${i}: ${c.hits}/${c.total}`);
+  });
+});
+test("Alte laufende Runden behalten Abstände, Limits und Restzeit beim Wiederherstellen", () => {
+  const s = session(31, 0); delete s.market!.sampleSeconds;
+  assert.equal(nextStockWake(s), 2000);
+  advanceStock(s, 6000); ready(s, "host", 6100); advanceStock(s, 8100);
+  const restored = restoreStockRoom(structuredClone(s));
+  assert.equal(stockView(restored, "host").exchange!.sampleSeconds, 2);
+  assert.equal(nextStockWake(restored), 10100); advanceStock(restored, 16100);
+  assert.equal(restored.round, 2); assert.equal(restored.market!.series[0].length, 9);
+});
+test("Online-Lobby: vor 20 s bleibt der Platz, Reconnect löscht die Frist, genau bei 20 s wird er frei", () => {
+  const s = stockRoom(seat("host", "Anna"), "012345"), guest = seat("g", "Ben"); s.players.push(guest);
+  guest.online = false; guest.away = 100;
+  assert.equal(nextStockWake(s), 20100); assert.equal(advanceStock(s, 20099), false);
+  guest.online = true; guest.away = 0; assert.equal(nextStockWake(s), null); advanceStock(s, 40000);
+  assert.equal(s.players.length, 2);
+  guest.online = false; guest.away = 41000; advanceStock(s, 61000);
+  assert.deepEqual(s.players.map((p) => p.id), ["host"]); assert.equal(nextStockWake(s), null);
+});
+test("20-s-Frist vor verspätetem Marktalarm: gleichzeitig getrennte Plätze scheiden gemeinsam aus", () => {
+  const s = session(24, 2); s.code = "012345";
+  invest(s, "host", "up", 10000n); invest(s, "g0", "down", 10000n);
+  for (const p of s.players.slice(0, 2)) { p.online = false; p.away = 7000; }
+  assert.equal(nextStockWake(s), 27000); assert.equal(advanceStock(s, 26999), false);
+  advanceStock(s, 40000);
+  const v = stockView(s, "g1");
+  assert.equal(v.phase, "over"); assert.equal(v.exchange!.step, 6);
+  assert.deepEqual(v.leaderboard.map((p) => [p.id, p.exitReason]), [["g1", undefined], ["host", "disconnected"], ["g0", "disconnected"]]);
+  assert.equal(v.stats!.count, 2); assert.equal(v.host, "g1");
+  const solo = session(31, 0); solo.players[0].online = false;
+  advanceStock(solo, 30000); assert.equal(solo.players[0].out, false);
 });

@@ -32,15 +32,39 @@ test("Mobile Börsenrunden: Kursvorschau, Einsatzfenster, Pause, Einzel- und Run
   await expect(menu.getByLabel("Einsatz in CHF")).toHaveCount(0);
   await menu.getByRole("combobox", { name: "Firma", exact: true }).selectOption("2");
   await expect(curves.last()).toHaveAttribute("data-stock", "2");
-  await expect(graph.getByRole("button", { name: /Kumo Logic/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(legend.getByRole("button", { name: /Kumo Logic/ })).toHaveAttribute("aria-pressed", "true");
   await page.clock.fastForward(6000);
   await expect(menu.getByRole("heading", { name: "Dein Entscheid" })).toBeVisible();
+  await expect(menu.locator(".stock-signal strong")).toHaveText(/Leicht aufwärts|Leicht abwärts|Keine klare Richtung/);
+  const myRow = page.getByRole("region", { name: "Live-Rangliste" }).getByRole("row", { name: /Nora/ });
+  await expect(myRow.getByRole("rowheader")).toContainText("Du");
+  await expect(myRow.locator(".leader-cash-mobile")).toBeVisible();
+  await page.getByRole("region", { name: "Live-Rangliste" }).screenshot({ path: info.outputPath("rangliste-mobil.png") });
   await expect(page.getByRole("timer")).toHaveText("0:25");
+  await graph.locator("svg").scrollIntoViewIfNeeded();
+  const point = await graph.locator("svg").evaluate((node) => {
+    for (const line of node.querySelectorAll<SVGPolylineElement>('g[data-selected="false"] polyline')) {
+      for (const part of [.8, .65, .5, .3]) {
+        const p = line.getPointAtLength(line.getTotalLength() * part).matrixTransform(line.getScreenCTM()!);
+        if (document.elementFromPoint(p.x, p.y) === line) return { x: p.x, y: p.y, index: line.parentElement!.getAttribute("data-stock")! };
+      }
+    }
+    throw Error("Keine sichtbare, auswählbare Linie.");
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(menu.getByRole("combobox", { name: "Firma", exact: true })).toHaveValue(point.index);
+  const kumo = graph.getByRole("button", { name: "Linie Kumo Logic", exact: true });
+  await kumo.focus(); await page.keyboard.press("Enter");
+  await expect(menu.getByRole("combobox", { name: "Firma", exact: true })).toHaveValue("2");
   await graph.getByRole("link", { name: "Zum Einsatz ↓" }).click();
   await expect(menu.getByRole("button", { name: "↑ Steigt" })).toBeInViewport();
   const frozen = await curves.first().locator("polyline").getAttribute("points");
   await page.clock.fastForward(14000); await expect(page.getByRole("timer")).toHaveText("0:11");
   await expect(curves.first().locator("polyline")).toHaveAttribute("points", frozen!);
+  const presets = menu.getByRole("group", { name: "Anteil des freien Spielgelds" });
+  for (const [label, expected] of [["25 %", "2500.00"], ["50 %", "5000.00"], ["75 %", "7500.00"], ["90 %", "9000.00"], ["Max", "10000.00"]]) {
+    await presets.getByRole("button", { name: label, exact: true }).click(); await expect(menu.getByLabel("Einsatz in CHF")).toHaveValue(expected);
+  }
   await menu.getByLabel("Einsatz in CHF").fill("100,50");
   const confirm = menu.getByRole("button", { name: "Einsatz bestätigen" });
   await expect(confirm).toBeDisabled();
@@ -51,14 +75,30 @@ test("Mobile Börsenrunden: Kursvorschau, Einsatzfenster, Pause, Einzel- und Run
   await menu.getByLabel("Stop-Loss: Verlust in CHF").fill("101"); await expect(confirm).toBeDisabled();
   await menu.getByLabel("Stop-Loss: Verlust in CHF").fill("100");
   await menu.getByLabel("Gewinnziel: Gewinn in CHF").fill("200"); await confirm.click();
+  await presets.getByRole("button", { name: "25 %" }).click();
+  await expect(menu.getByLabel("Einsatz in CHF")).toHaveValue("2474.87"); await menu.getByLabel("Einsatz in CHF").fill("100,50");
   await menu.getByRole("button", { name: "↑ Steigt" }).click();
   await confirm.click();
   const positions = menu.getByRole("region", { name: "Offene Positionen" }).getByRole("listitem");
   await expect(positions).toHaveCount(2); await expect(positions.first()).toContainText("Kumo Logic · ↓ Fällt");
   await menu.getByRole("button", { name: "Weiter", exact: true }).click();
   await expect(menu.getByLabel("Einsatz in CHF")).toHaveCount(0);
-  await page.clock.fastForward(2000);
-  await expect(curves.first().locator("polyline")).toHaveAttribute("points", /^(\S+ ){4}\S+$/);
+  await page.clock.fastForward(1000);
+  await expect(curves.first().locator("polyline")).toHaveAttribute("points", /^(\S+ ){7}\S+$/);
+  const frames = new Set<string>(), confirmed = await menu.locator(".stock-changes").innerText();
+  for (let frame = 0; frame < 5; frame++) {
+    if (frame) await page.clock.runFor(200);
+    frames.add(await curves.evaluateAll((nodes) => nodes.map((g) => g.querySelector("polyline")!.getAttribute("points")).join("|")));
+  }
+  expect(frames.size).toBe(5);
+  await expect(menu.locator(".stock-changes")).toHaveText(confirmed, { useInnerText: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.fastForward(200);
+  const firstCurve = curves.first().locator("polyline");
+  await expect(firstCurve).toHaveAttribute("points", /^(\S+ ){8}\S+$/);
+  const snapped = await firstCurve.getAttribute("points");
+  await page.clock.runFor(200);
+  await expect(firstCurve).toHaveAttribute("points", snapped!);
   await positions.last().getByRole("button", { name: "Auscashen" }).click();
   await expect(positions).toHaveCount(1);
   await page.getByRole("button", { name: "Pausieren" }).click();
@@ -93,10 +133,10 @@ test("Mobile Börsenrunden: Kursvorschau, Einsatzfenster, Pause, Einzel- und Run
   await expect(curves).toHaveCount(8);
   await expect(page.getByRole("region", { name: "Rundenabrechnung" })).toContainText("Runde 50 abgerechnet");
   const history = () => curves.locator("polyline").evaluateAll((nodes) => nodes.map((line) => (line as SVGPolylineElement).points.numberOfItems));
-  expect(await history()).toEqual(Array(8).fill(16));
+  expect(await history()).toEqual(Array(8).fill(31));
   const focusValue = graph.locator(".chart-focus b"), sinceOpening = await focusValue.innerText();
   await graph.getByRole("button", { name: "Gesamter Verlauf" }).click();
-  expect(await history()).toEqual(Array(8).fill(254));
+  expect(await history()).toEqual(Array(8).fill(507));
   await expect(graph.locator(".chart-times span").first()).toHaveText("0:00");
   await expect(focusValue).toHaveText(sinceOpening);
   await graph.getByRole("button", { name: "Letzte 30 s" }).click();
@@ -130,14 +170,18 @@ test("Private Börsenrunden: gemeinsames Weiter, Reconnect, Rundenauszahlung und
     const graph = host.getByRole("region", { name: "Kurse aller acht Firmen" }), menu = host.getByRole("complementary", { name: "Einsatz und Positionen" });
     const g = (await graph.boundingBox())!, m = (await menu.boundingBox())!;
     expect(g.x + g.width).toBeLessThanOrEqual(m.x);
-    await guest.getByRole("button", { name: /Kumo Logic/ }).click();
+    await guest.getByRole("group", { name: "Linie hervorheben" }).getByRole("button", { name: /Kumo Logic/ }).click();
     await expect(guest.getByRole("combobox", { name: "Firma", exact: true })).toHaveValue("2");
     await guest.getByLabel("Einsatz in CHF").fill("500");
     await guest.getByRole("button", { name: "↑ Steigt" }).click();
-    const ben = host.getByRole("region", { name: "Live-Rangliste" }).getByRole("listitem").filter({ hasText: "Ben" });
-    await expect(ben).toContainText(/Frei: CHF\s10[’']000\.00/);
+    const ben = host.getByRole("region", { name: "Live-Rangliste" }).getByRole("row", { name: /Ben/ });
+    const rankHeader = host.getByRole("columnheader", { name: "Rang", exact: true });
+    expect(await rankHeader.evaluate((node) => {
+      const range = document.createRange(); range.selectNodeContents(node); return range.getClientRects().length;
+    })).toBe(1);
+    await expect(ben.locator(".leader-cash")).toHaveText(/CHF\s10[’']000\.00/);
     await guest.getByRole("button", { name: "Einsatz bestätigen" }).click();
-    await expect(ben).toContainText(/Frei: CHF\s9[’']500\.00/);
+    await expect(ben.locator(".leader-cash")).toHaveText(/CHF\s9[’']500\.00/);
     await expect(guest.getByRole("status")).toContainText(/500\.00 auf «Steigt»/);
     await guest.getByRole("button", { name: "Weiter", exact: true }).click();
     await expect(menu.getByText("1 von 2 bereit")).toBeVisible();
@@ -148,9 +192,10 @@ test("Private Börsenrunden: gemeinsames Weiter, Reconnect, Rundenauszahlung und
     await expect(menu.getByText("Keine offenen Positionen.")).toBeVisible();
     await host.getByRole("combobox", { name: "Firma", exact: true }).selectOption("2");
     await guest.getByRole("combobox", { name: "Firma", exact: true }).selectOption("2");
+    await expect(menu.locator(".stock-signal strong")).toHaveText(await guest.locator(".stock-signal strong").innerText());
     await host.screenshot({ path: info.outputPath("boerse-desktop.png") });
     await menu.getByRole("button", { name: "Passen", exact: true }).click();
-    await expect(host.locator(".stock-bar")).toContainText("1 / 5 Kursschritte");
+    await expect(host.locator(".stock-bar")).toContainText("Kursbewegung");
     await expect.poll(async () => {
       const current = await menu.locator(".stock-changes").innerText();
       const points = await graph.locator('[data-stock="2"] polyline').getAttribute("points");
@@ -165,6 +210,33 @@ test("Private Börsenrunden: gemeinsames Weiter, Reconnect, Rundenauszahlung und
     const summary = guest.getByRole("region", { name: "Partieauswertung" });
     await expect(summary.getByRole("heading")).toHaveText("Gewinner: Ben");
     await expect(summary).toContainText("1 abgeschlossene"); await expect(summary).toContainText("Ben");
-    await expect(guest.getByRole("region", { name: "Schlussrangliste" }).getByRole("listitem").filter({ hasText: "Anna" })).toContainText("Ausgeschieden");
+    await expect(guest.getByRole("region", { name: "Schlussrangliste" }).getByRole("row", { name: /Anna/ })).toContainText("Ausgeschieden");
   } finally { await host.close(); await guest.close(); }
+});
+
+test("Börsen-Tabs: zweiter Tab hält den Platz, Rückkehr vor der Frist, danach Ausscheiden ohne Rejoin", async ({ browser }) => {
+  const host = await browser.newPage(), ctx = await browser.newContext();
+  try {
+    const url = "/?spiel=boerse", guest = await ctx.newPage();
+    await host.goto(url); await host.getByRole("button", { name: "Lobby erstellen" }).click();
+    await host.getByLabel("Gastname").fill("Anna"); await host.getByRole("button", { name: "Lobby öffnen" }).click();
+    const invite = `${url}&raum=${await host.locator(".stock-lobby p b").innerText()}`;
+    await guest.goto(invite); await guest.getByLabel("Gastname").fill("Ben"); await guest.getByRole("button", { name: "Beitreten", exact: true }).click();
+    await expect(guest.getByRole("heading", { name: "Börsenlobby" })).toBeVisible();
+    const other = await ctx.newPage(); await other.goto(invite);
+    await expect(other.getByRole("heading", { name: "Börsenlobby" })).toBeVisible(); await guest.close();
+    const guestSeat = host.locator(".stock-lobby li").filter({ hasText: "Ben" });
+    await expect(guestSeat).not.toContainText("offline"); await other.close();
+    await expect(guestSeat).toContainText("offline");
+    const back = await ctx.newPage(); await back.goto(invite);
+    await expect(back.getByRole("heading", { name: "Börsenlobby" })).toBeVisible();
+    await expect(guestSeat).not.toContainText("offline"); await host.getByRole("button", { name: "Handel starten" }).click();
+    await expect(back.getByRole("region", { name: "Live-Rangliste" })).toBeVisible();
+    await back.close();
+    await expect(host.getByRole("region", { name: "Live-Rangliste" }).getByRole("row", { name: /Ben/ })).toBeVisible();
+    await expect(host.getByRole("region", { name: "Schlussrangliste" }).getByRole("row", { name: /Ben/ })).toContainText("20 s offline", { timeout: 29000 });
+    const late = await ctx.newPage(); await late.goto(url);
+    await expect(late.getByRole("alert")).toContainText("nicht mehr verfügbar");
+    await expect(late.getByRole("button", { name: "Solo spielen" })).toBeVisible();
+  } finally { await host.close(); await ctx.close(); }
 });

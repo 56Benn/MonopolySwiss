@@ -111,6 +111,11 @@ export async function connectOnline<V extends { version: number; epoch: number }
 ): Promise<GameChannel<C>> {
   let closed = false;
   const remembered = JSON.parse(localStorage.getItem(keys[kind].room) ?? "{}");
+  const forgetExpired = (game: string) => {
+    if (kind === "stock" && JSON.parse(localStorage.getItem(keys.stock.room) ?? "{}").game === game) {
+      localStorage.removeItem(keys.stock.room); localStorage.removeItem(keys.stock.mode);
+    }
+  };
   const response = await fetch(`/api/${mode}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -120,14 +125,16 @@ export async function connectOnline<V extends { version: number; epoch: number }
       game: remembered.game,
     }),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    if (mode === "resume" && response.status === 403) forgetExpired(remembered.game);
     throw Error(
       response.status === 403
-        ? kind === "stock" ? "Beitritt nicht möglich. Börsenraum, Code und freie Plätze prüfen." : "Beitritt nicht möglich. Code, freie Figur und Lobby prüfen."
+        ? kind === "stock" ? mode === "resume" ? "Dein Börsenplatz ist nicht mehr verfügbar." : "Beitritt nicht möglich. Börsenraum, Code und freie Plätze prüfen." : "Beitritt nicht möglich. Code, freie Figur und Lobby prüfen."
         : response.status === 429
           ? "Zu viele Versuche. Bitte kurz warten."
           : "Online-Dienst nicht erreichbar. Lokal gegen Bots ist ohne Cloud verfügbar.",
     );
+  }
   const info = await response.json();
   if (
     !info ||
@@ -139,6 +146,7 @@ export async function connectOnline<V extends { version: number; epoch: number }
     typeof info.game !== "string"
   )
     throw Error("Ungültige Raumantwort");
+  const { code, game } = info;
   localStorage.setItem(keys[kind].room, JSON.stringify(info));
   localStorage.setItem(keys[kind].mode, "online");
   if (kind === "monopoly") localStorage.setItem("sm-kind", kind);
@@ -157,7 +165,7 @@ export async function connectOnline<V extends { version: number; epoch: number }
     device = info;
     report();
   });
-  let pulses = 0;
+  let pulses = 0, sleeping = false, generation = 0;
   const pinger = setInterval(() => {
     if (socket?.readyState !== 1) return;
     // Ohne Antwort auf mehrere Pings gilt die Verbindung als tot, auch wenn der Browser sie noch offen hält.
@@ -169,7 +177,7 @@ export async function connectOnline<V extends { version: number; epoch: number }
     if (++pulses % 4 === 0) report();
   }, 4000);
   const lost = () => {
-    if (closed) return;
+    if (closed || sleeping) return;
     clearTimeout(timer);
     const wait = Math.min(15000, 600 * 2 ** retries++);
     status("Verbindung unterbrochen");
@@ -177,22 +185,41 @@ export async function connectOnline<V extends { version: number; epoch: number }
     timer = setTimeout(open, wait);
   };
   const drop = () => {
+    generation++;
     if (socket) {
       socket.onclose = null;
       socket.close();
     }
     lost();
   };
-  const open = () => {
-    if (closed) return;
+  const unavailable = () => {
+    closed = true; forgetExpired(game);
+    notice("Dieser Platz ist nicht mehr verfügbar."); status("Getrennt");
+    link({ state: "closed", attempt: retries, retryAt: 0 });
+  };
+  const open = async () => {
+    if (closed || sleeping) return;
+    const current = ++generation;
     clearTimeout(timer);
     status(retries ? "Verbindung wird wiederhergestellt" : "Verbinden");
     link({ state: "connecting", attempt: retries, retryAt: 0 });
     const previous = socket;
     if (previous) previous.onclose = null;
     previous?.close();
+    if (kind === "stock" && retries) {
+      let response: Response;
+      try {
+        response = await fetch("/api/resume", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, code, game }) });
+      } catch (error) {
+        if (closed || sleeping || current !== generation) return;
+        notice(error instanceof Error ? error.message : "Verbindung zur Börse fehlgeschlagen."); lost(); return;
+      }
+      if (closed || sleeping || current !== generation) return;
+      if (response.status === 403) { unavailable(); return; }
+      if (!response.ok) { notice(`Wiederverbindung fehlgeschlagen (HTTP ${response.status}).`); lost(); return; }
+    }
     socket = new WebSocket(
-      `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/socket?code=${info.code}&game=${info.game}`,
+      `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/socket?code=${code}&game=${game}`,
     );
     socket.onopen = () => {
       heard = Date.now();
@@ -226,15 +253,15 @@ export async function connectOnline<V extends { version: number; epoch: number }
     socket.onclose = (event) => {
       if (closed) return;
       if (event.code === 1008 || event.reason === "Spiel verlassen") {
-        notice("Dieser Platz ist nicht mehr verfügbar.");
-        status("Getrennt");
-        link({ state: "closed", attempt: retries, retryAt: 0 });
+        unavailable();
         return;
       }
       lost();
     };
   };
   const offline = () => drop();
+  const hide = () => { sleeping = true; drop(); clearTimeout(timer); };
+  const show = () => { if (sleeping && !closed) { sleeping = false; retries = Math.max(1, retries); void open(); } };
   const online = () => {
     if (socket?.readyState !== 1) {
       retries = Math.max(retries, 1);
@@ -243,10 +270,11 @@ export async function connectOnline<V extends { version: number; epoch: number }
   };
   window.addEventListener("offline", offline);
   window.addEventListener("online", online);
+  if (kind === "stock") { window.addEventListener("pagehide", hide); window.addEventListener("pageshow", show); }
   open();
   return {
     leave: async () => {
-      const response = await fetch("/api/leave", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: info.code, game: info.game }) });
+      const response = await fetch("/api/leave", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, game }) });
       if (!response.ok && response.status !== 403) throw Error("Spiel konnte nicht verlassen werden. Bitte erneut versuchen.");
     },
     send: (cmd) => {
@@ -270,6 +298,7 @@ export async function connectOnline<V extends { version: number; epoch: number }
       stopDevice?.();
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
+      window.removeEventListener("pagehide", hide); window.removeEventListener("pageshow", show);
       socket?.close();
     },
     activity: (next) => {

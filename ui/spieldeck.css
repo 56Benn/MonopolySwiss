@@ -38,6 +38,8 @@
 .live-chart .grid-line, .live-chart .time-line { stroke: var(--stroke); vector-effect: non-scaling-stroke; }
 .live-chart .time-line { stroke-dasharray: 2 6; }
 .live-chart g[data-selected=false] { opacity: .7; }
+.live-chart .curve-hit, .live-chart g[role=button] { cursor: pointer; }
+.live-chart g[role=button]:focus-visible polyline { stroke-width: 4; stroke-dasharray: 6 2; }
 .live-chart .zero-line { stroke: var(--muted); stroke-dasharray: 4 4; }
 .chart-times, .live-chart figcaption { grid-column: 2; margin-block-start: 4px; }
 .chart-times { position: relative; min-height: 1.5em; }
@@ -66,6 +68,8 @@
 .deck-shell .round-heading h2 { font-size: 1.65rem; }
 .round-ticket, .round-positions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--stroke); }
 .round-ticket label { margin-top: 0; }
+.stake-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
+.stake-presets button { padding: 5px 2px; font-variant-numeric: tabular-nums; }
 .stock-exit-actions, .stock-limits summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .stock-exit-actions { justify-content: flex-end; }
 .stock-limits { margin-block: 10px; padding: 8px; border: 1px solid var(--stroke); border-radius: 5px; }
@@ -73,13 +77,23 @@
 .stock-limits p, .ticket-preview { font-size: .82rem; }
 .round-ticket .primary, .stake-menu .round-next { margin-block-start: 6px; }
 .stock-leaders, .stock-summary { margin-block-end: 14px; padding-block: 14px; overflow-wrap: anywhere; }
-.stock-leaders > p { margin: 0 0 9px; color: var(--muted); font-size: .8rem; }
-.stock-leaders ol, .trade-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
-.stock-leaders ol { list-style: none; padding: 0; margin: 0; }
-.stock-leaders li, .trade-highlight { display: grid; align-content: start; gap: 3px; padding: 8px 10px; background: var(--bg); border-radius: 5px; }
-.stock-leaders li[data-out=true] { border-left: 2px solid var(--muted); }
-.stock-leaders li b, .trade-highlight strong { font-variant-numeric: tabular-nums; }
-.stock-leaders li:first-child:not([data-out=true]) { border-left: 2px solid var(--gold); }
+.stock-leaders table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .9rem; }
+.stock-leaders caption { text-align: left; color: var(--muted); font-size: .8rem; margin-bottom: 5px; }
+.stock-leaders :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--stroke); text-align: left; }
+.stock-leaders thead th { color: var(--muted); font-size: .78rem; }
+.stock-leaders :is(th, td):first-child { width: 3.5rem; text-align: center; white-space: nowrap; }
+.stock-leaders :is(th, td):nth-child(n+3) { text-align: right; }
+.stock-leaders .leader-cash { color: var(--muted); }
+.stock-leaders [data-self=true] { background: var(--bg); }
+.stock-leaders tbody th small { display: block; font-weight: 400; }
+.stock-leaders .leader-me { font-size: .75rem; margin-inline-start: 5px; color: var(--gold); }
+.leader-cash-mobile { display: none; }
+.trade-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
+.trade-highlight { display: grid; align-content: start; gap: 3px; padding: 8px 10px; background: var(--bg); border-radius: 5px; }
+.trade-highlight strong { font-variant-numeric: tabular-nums; }
+.stock-signal { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 4px; padding: 8px 10px; border-left: 2px solid var(--gold); background: var(--bg); }
+.stock-signal strong { font-size: .88rem; }
+.stock-signal small:last-child { grid-column: 1 / -1; }
 .round-next { width: 100%; border-color: var(--muted); }
 .round-readiness { display: block; margin-top: 6px; text-align: center; }
 .round-hint, .round-receipt { background: var(--bg); border-radius: 6px; padding: 10px 12px; font-size: .88rem; }
@@ -106,6 +120,9 @@
   .game-cards a > svg { margin-bottom: 2px; }
   .deck-mast { min-height: 56px; gap: 6px; }
   .stock-bar { font-size: .78rem; }
+  .stock-leaders :is(th, td) { padding: 5px 4px; }
+  .leader-cash { display: none; }
+  .leader-cash-mobile { display: block; }
 }
 @media (max-width: 1050px) {
   .stock-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }

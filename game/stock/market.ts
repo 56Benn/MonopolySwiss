@@ -7,10 +7,11 @@ export const firms = [
   { name: "Coral Storage", country: "Australien" }, { name: "Baltic Alloy", country: "Finnland" },
 ] as const;
 export const startCash = 1_000_000n;
-export const tickSeconds = 2;
+const tickSeconds = 1;
 export const investSeconds = 25;
-export const previewSteps = 3;
-export const roundSteps = 5;
+export const previewSeconds = 6;
+export const movementSeconds = 10;
+export const reconnectSeconds = 20;
 const minRounds = 5, maxRounds = 50;
 export const roundOptions = Array.from({ length: maxRounds - minRounds + 1 }, (_, i) => minRounds + i);
 const openingIndex = 100_000;
@@ -24,7 +25,7 @@ export type StockCommand =
   | { type: "CASHOUT"; id: number };
 type Position = { id: number; stock: number; direction: Direction; stake: bigint; entry: number; stopLoss?: bigint; takeProfit?: bigint };
 type Account = { cash: bigint; positions: Position[]; feedback: string; roundOpening?: bigint; limitPayout?: bigint; settlement?: { round: number; profit: bigint; payout: bigint } };
-export const exitLabels = { left: "Spiel verlassen", resigned: "Aufgegeben", liquidated: "Liquidiert" } as const;
+export const exitLabels = { left: "Spiel verlassen", disconnected: "20 s offline", resigned: "Aufgegeben", liquidated: "Liquidiert" } as const;
 export const closeLabels = { manual: "Auscashen", round: "Rundenende", finish: "Spielende", stopLoss: "Stop-Loss", takeProfit: "Gewinnziel",
   ...exitLabels } as const;
 type ExitReason = keyof typeof exitLabels;
@@ -34,6 +35,7 @@ type TradeStats = { count: number; wins: number; losses: number; stakes: bigint;
 const emptyStats = (partial: boolean): TradeStats => ({ count: 0, wins: 0, losses: 0, stakes: 0n, best: null, worst: null, partial });
 type Market = {
   rng: number; seq: number; step: number; series: number[][]; pressure: bigint[]; accounts: Record<string, Account>; stats?: TradeStats;
+  sampleSeconds?: number; signals?: (-1 | 0 | 1)[];
 };
 type StockSeat = { id: string; name: string; online: boolean; out: boolean; away: number; exitReason?: ExitReason };
 export const seat = (id: string, name: string): StockSeat => ({ id, name, online: true, out: false, away: 0 });
@@ -56,11 +58,13 @@ function check(value: unknown, message: string): asserts value {
 }
 function newMarket(players: StockRoom["players"], rng: number): Market {
   return {
-    rng, seq: 0, step: 0, series: firms.map(() => [openingIndex]), pressure: firms.map(() => 0n), stats: emptyStats(false),
+    rng, seq: 0, step: 0, sampleSeconds: tickSeconds, series: firms.map(() => [openingIndex]), pressure: firms.map(() => 0n), stats: emptyStats(false),
     accounts: Object.fromEntries(players.map((p) => [p.id, { cash: startCash, positions: [], feedback: "" }])),
   };
 }
 const latest = (m: Market, stock: number) => m.series[stock].at(-1)!;
+// In-flight games from the previous release keep their original history spacing and deadlines.
+const spacing = (m: Market) => m.sampleSeconds ?? 2;
 export const changePercent = (price: number, entry: number) => (price - entry) / entry * 100;
 export function positionValue(p: Pick<Position, "stake" | "entry" | "direction">, price: number) {
   const entry = BigInt(p.entry), delta = BigInt(price) - entry;
@@ -84,15 +88,17 @@ function bookExit(m: Market, player: string, p: Position, round: number, reason:
   if (!stats.worst || profit < stats.worst.profit) stats.worst = trade;
 }
 function nextTick(m: Market, round: number) {
-  m.step += tickSeconds;
+  m.step += spacing(m);
   m.series.forEach((line, stock) => {
-    const sample = random(m) * 2 - 1;
+    // At most a two-percentage-point tilt in the sign of a non-flat random move.
+    const u = random(m), split = .5 - .02 * (m.signals?.[stock] ?? 0);
+    const sample = (u - split) / (u < split ? split : 1 - split);
     const kind = random(m);
-    const noise = kind < .14 ? Math.sign(sample) * (.12 + Math.abs(sample) * .13) : kind < .22 ? 0 : sample * .06;
+    const noise = kind < .12 ? Math.sign(sample) * (.075 + Math.abs(sample) * .085) : kind < .20 ? 0 : sample * .045;
     const net = Number(m.pressure[stock]);
     // Apply the signed sum once, not the impact of each bet. CHF 1'500 net adds 2.5 percentage points.
     const impact = .075 * net / (300_000 + Math.abs(net));
-    line.push(Math.max(1, Math.round(line.at(-1)! * (1 + noise + impact))));
+    line.push(Math.max(1, Math.round(line.at(-1)! * (Math.exp(noise) + impact))));
     m.pressure[stock] = 0n;
   });
   for (const [id, a] of Object.entries(m.accounts)) {
@@ -123,10 +129,15 @@ function settleAccount(m: Market, id: string, round: number, reason: CloseReason
 function openWindow(s: StockRoom, m: Market, at: number) {
   s.phase = "investing"; s.round++; s.ticks = 0; s.ready = [];
   s.deadline = at + investSeconds * 1000; s.epoch++;
+  m.signals = m.series.map((line) => {
+    let votes = 0;
+    for (let i = Math.max(1, line.length - 5); i < line.length; i++) votes += Math.sign(line[i] - line[i - 1]);
+    return votes >= 2 ? 1 : votes <= -2 ? -1 : 0;
+  });
   for (const a of Object.values(m.accounts)) { a.roundOpening = a.cash; a.limitPayout = 0n; }
 }
 function startMovement(s: StockRoom, at: number) {
-  s.phase = "moving"; s.ticks = 0; s.deadline = at + roundSteps * tickSeconds * 1000; s.epoch++;
+  s.phase = "moving"; s.ticks = 0; s.deadline = at + movementSeconds * 1000; s.epoch++;
   if (s.market) for (const a of Object.values(s.market.accounts)) a.feedback = "";
 }
 function startIfReady(s: StockRoom, now: number) {
@@ -159,26 +170,44 @@ function replayHost(s: StockRoom) {
   const online = s.players.filter((p) => p.online && p.exitReason !== "left");
   return online.find((p) => p.id === s.host)?.id ?? online.find((p) => !p.out)?.id ?? online[0]?.id;
 }
-export function nextStockWake(s: StockRoom): number | null {
+function nextQuoteWake(s: StockRoom): number | null {
   if (s.pausedAt !== null || !s.market || s.phase === "over" || s.phase === "lobby") return null;
   if (s.phase === "investing") return s.deadline;
-  const remaining = (s.phase === "preview" ? previewSteps : roundSteps) - s.ticks;
-  return s.deadline - (remaining - 1) * tickSeconds * 1000;
+  const duration = s.phase === "preview" ? previewSeconds : movementSeconds;
+  return s.deadline - (duration - (s.ticks + 1) * spacing(s.market)) * 1000;
+}
+export function nextStockWake(s: StockRoom): number | null {
+  const quote = nextQuoteWake(s);
+  if (!s.code || s.phase === "over") return quote;
+  const due = Math.min(quote ?? Infinity, ...s.players.filter((p) => !p.online && !p.out).map((p) => p.away + reconnectSeconds * 1000));
+  return Number.isFinite(due) ? due : null;
 }
 export function advanceStock(s: StockRoom, now: number) {
   const m = s.market;
   let at = nextStockWake(s);
-  if (!m || at === null || at > now) return false;
+  if (at === null || at > now) return false;
   // Use scheduled boundaries, not callback arrival time, even across a sleeping tab or Worker restart.
   while (at !== null && at <= now) {
-    if (s.phase === "investing") startMovement(s, at);
+    const time = at;
+    const expired = s.code ? s.players.filter((p) => !p.online && !p.out && p.away + reconnectSeconds * 1000 <= time) : [];
+    if (expired.length) {
+      if (s.phase === "lobby") {
+        s.players = s.players.filter((p) => !expired.includes(p)); electHost(s);
+      } else {
+        check(m, "Aktiver Börsenraum ohne Kursdaten.");
+        // Expire the whole cohort before declaring a survivor, including after a delayed alarm.
+        for (const p of expired) eliminate(s, m, p, "disconnected");
+        afterElimination(s, m, at);
+      }
+    } else if (s.phase === "investing") startMovement(s, at);
     else {
+      check(m, "Aktiver Börsenraum ohne Kursdaten.");
       nextTick(m, s.round); s.ticks++;
       const bankrupt = s.players.filter((p) => !p.out && equity(m, m.accounts[p.id]) <= 0n);
       for (const p of bankrupt) eliminate(s, m, p, "liquidated");
       if (bankrupt.length) afterElimination(s, m, at);
-      if (s.phase === "preview" && s.ticks === previewSteps) openWindow(s, m, at);
-      else if (s.phase === "moving" && s.ticks === roundSteps) {
+      if (s.phase === "preview" && s.ticks * spacing(m) === previewSeconds) openWindow(s, m, at);
+      else if (s.phase === "moving" && s.ticks * spacing(m) === movementSeconds) {
         for (const p of s.players.filter((p) => !p.out)) settleAccount(m, p.id, s.round, "round");
         if (s.round === s.rounds) finish(s, "rounds");
         else openWindow(s, m, at);
@@ -200,7 +229,7 @@ export function stockAction(s: StockRoom, id: string, cmd: StockCommand, now: nu
     if (cmd.type === "ROUNDS") { check(roundOptions.includes(cmd.count), "Ungültige Rundenzahl."); s.rounds = cmd.count; }
     else {
       s.market = newMarket(s.players, seed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
-      s.deadline = now + previewSteps * tickSeconds * 1000; s.pausedAt = null; s.phase = "preview"; s.epoch++;
+      s.deadline = now + previewSeconds * 1000; s.pausedAt = null; s.phase = "preview"; s.epoch++;
     }
   } else {
     const m = s.market;
@@ -256,7 +285,7 @@ export function stockView(s: StockRoom, id: string) {
   if (m) check(a, "Kein Konto für diesen Platz im Börsentag.");
   return { ...room, me: id, leaderboard, results, canReplay: s.phase === "over" && replayHost(s) === id,
     stats: stats && { ...stats, stakes: String(stats.stakes), best: summary(stats.best), worst: summary(stats.worst) }, exchange: !m || !a ? null : {
-    step: m.step, series: m.series, cash: String(a.cash), feedback: a.feedback,
+    step: m.step, sampleSeconds: spacing(m), signals: m.signals ?? firms.map(() => 0 as const), series: m.series, cash: String(a.cash), feedback: a.feedback,
     settlement: a.settlement ? { round: a.settlement.round, profit: String(a.settlement.profit), payout: String(a.settlement.payout) } : null,
     positions: a.positions.map((p) => ({ id: p.id, stock: p.stock, direction: p.direction, stake: String(p.stake), value: String(positionValue(p, latest(m, p.stock))),
       stopLoss: p.stopLoss?.toString(), takeProfit: p.takeProfit?.toString() })),
@@ -276,11 +305,12 @@ export type SavedStockRoom = StockRoom | TimedRoom;
 function convertLegacyMarket(saved: TimedRoom, old: LegacyMarket, books: LegacyQuote[]) {
   check(books.length === firms.length, "Gespeicherte Kurse sind unvollständig.");
   const m = newMarket(saved.players, old.rng);
+  m.sampleSeconds = 2;
   m.step = saved.phase === "over" || saved.phase === "auction" ? saved.duration * 60 : old.step;
   m.series = books.map((b) => {
     const line = [m.step === 0 ? b.close ?? b.last : b.opening];
     let bar = 0, price = b.opening;
-    for (let t = tickSeconds; t <= m.step; t += tickSeconds) {
+    for (let t = spacing(m); t <= m.step; t += spacing(m)) {
       while (b.bars[bar] && b.bars[bar].time + 10 <= t) {
         if (b.bars[bar].time >= 0) price = b.bars[bar].price;
         bar++;
